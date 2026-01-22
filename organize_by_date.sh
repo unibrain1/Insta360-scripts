@@ -1,4 +1,3 @@
-
 #!/bin/bash
 # Insta360 Organize by Date Script (refactored)
 
@@ -7,6 +6,81 @@ source "$SCRIPT_DIR/insta360_common.sh"
 
 # File exclusion patterns
 EXCLUDE_PATTERNS='.*|Thumbs.db|*.lrv|*.thm|desktop.ini'
+
+# Predefined subtitle options for new date folders
+SUBTITLE_OPTIONS=(
+    "Club A"
+    "Club B"
+    "Donald Indoor"
+    "Club C"
+    "Other"
+)
+
+# Arrays to store subtitle mappings (date and subtitle in parallel arrays)
+declare -a DATE_LIST=()
+declare -a SUBTITLE_LIST=()
+
+# Function to store a subtitle for a date
+store_subtitle() {
+    local file_date="$1"
+    local subtitle="$2"
+    DATE_LIST+=("$file_date")
+    SUBTITLE_LIST+=("$subtitle")
+}
+
+# Function to retrieve a subtitle for a date
+get_subtitle() {
+    local file_date="$1"
+    for i in "${!DATE_LIST[@]}"; do
+        if [ "${DATE_LIST[$i]}" = "$file_date" ]; then
+            echo "${SUBTITLE_LIST[$i]}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Function to prompt user for a folder subtitle
+prompt_for_subtitle() {
+    local file_date="$1"
+    
+    output "$ORG_LOG" ""
+    output "$ORG_LOG" "${BLUE}New date folder: $file_date${NC}"
+    output "$ORG_LOG" "Select a subtitle for the folder name:"
+    output "$ORG_LOG" ""
+    
+    for i in "${!SUBTITLE_OPTIONS[@]}"; do
+        output "$ORG_LOG" "$((i+1)). ${SUBTITLE_OPTIONS[$i]}"
+    done
+    
+    output "$ORG_LOG" ""
+    
+    local choice=""
+    while [ -z "$choice" ]; do
+        read -p "Enter choice (1-${#SUBTITLE_OPTIONS[@]}): " choice < /dev/tty
+        
+        if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt ${#SUBTITLE_OPTIONS[@]} ]; then
+            output "$ORG_LOG" "${RED}Invalid choice. Please enter a number between 1 and ${#SUBTITLE_OPTIONS[@]}.${NC}"
+            choice=""
+            continue
+        fi
+    done
+    
+    local selected="${SUBTITLE_OPTIONS[$((choice-1))]}"
+    
+    if [ "$selected" = "Other" ]; then
+        local custom_text=""
+        while [ -z "$custom_text" ]; do
+            read -p "Enter custom subtitle: " custom_text < /dev/tty
+            if [ -z "$custom_text" ]; then
+                output "$ORG_LOG" "${RED}Subtitle cannot be empty. Please try again.${NC}"
+            fi
+        done
+        selected="$custom_text"
+    fi
+    
+    store_subtitle "$file_date" "$selected"
+}
 
 
 # Parse command line arguments
@@ -86,7 +160,43 @@ output "$ORG_LOG" "Starting file organization from Insta360 cameras..."
 for i in "${!SOURCE_DIRS[@]}"; do
     output "$ORG_LOG" "Source $((i+1)): ${SOURCE_DIRS[$i]} (${CAMERA_NAMES[$i]})"
 done
-output "$ORG_LOG" "Target: $BY_DATE_DIR/YYYY-MM-DD/"
+output "$ORG_LOG" "Target: $BY_DATE_DIR/YYYY-MM-DD - <subtitle>/"
+output "$ORG_LOG" "----------------------------------------"
+
+# First pass: collect all unique new dates that need subtitles
+output "$ORG_LOG" "${BLUE}Scanning for new dates...${NC}"
+
+for source_dir in "${SOURCE_DIRS[@]}"; do
+    find "$source_dir" -maxdepth 1 -type f ! -name '.*' ! -name 'Thumbs.db' ! -name '*.lrv' ! -name '*.thm' ! -name 'desktop.ini' -print0 | while IFS= read -r -d '' file; do
+        # Get file date
+        if [[ "$OSTYPE" == "darwin"* ]]; then
+            stat_out=$(stat -f "%Sm" -t "%Y-%m-%d" "$file" 2>/dev/null)
+            file_date="$stat_out"
+        else
+            stat_out=$(stat -c "%y" "$file" 2>/dev/null)
+            file_date="${stat_out:0:10}"
+        fi
+        
+        # Check if directory already exists for this date
+        existing_dir=$(find "$BY_DATE_DIR" -maxdepth 1 -type d -name "${file_date}*" 2>/dev/null | head -n 1)
+        
+        # If no directory exists for this date, we'll need to prompt
+        if [ -z "$existing_dir" ] && [ -n "$file_date" ]; then
+            echo "$file_date"
+        fi
+    done
+done | sort -u > /tmp/new_dates.txt
+
+# Read unique dates and prompt for subtitles
+if [ -s /tmp/new_dates.txt ]; then
+    while IFS= read -r date; do
+        if ! get_subtitle "$date" >/dev/null 2>&1; then
+            prompt_for_subtitle "$date"
+        fi
+    done < /tmp/new_dates.txt
+    rm -f /tmp/new_dates.txt
+fi
+
 output "$ORG_LOG" "----------------------------------------"
 
 # Function to process files from a source directory
@@ -132,15 +242,21 @@ process_source_directory() {
         fi
 
         # Find target directory - check for manually renamed directories first
-        # Look for directories starting with the date (e.g., 2025-09-28 or 2025-09-28-Event Name)
+        # Look for directories starting with the date (e.g., 2025-09-28 or 2025-09-28 - Event Name)
         target_subdir=""
 
         # Search for existing directory with date prefix (take first match)
         target_subdir=$(find "$BY_DATE_DIR" -maxdepth 1 -type d -name "${file_date}*" 2>/dev/null | head -n 1)
 
-        # If no matching directory found, create default date directory
+        # If no matching directory found, create date directory with subtitle if available
         if [ -z "$target_subdir" ]; then
-            target_subdir="$BY_DATE_DIR/$file_date"
+            # Check if we have a subtitle for this date
+            local subtitle=$(get_subtitle "$file_date")
+            if [ -n "$subtitle" ]; then
+                target_subdir="$BY_DATE_DIR/$file_date - $subtitle"
+            else
+                target_subdir="$BY_DATE_DIR/$file_date"
+            fi
 
             if [ "$DRY_RUN" = false ]; then
                 mkdir -p "$target_subdir" || {
