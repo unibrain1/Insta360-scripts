@@ -11,8 +11,9 @@ EXCLUDE_PATTERNS='.*|Thumbs.db|*.lrv|*.thm|desktop.ini'
 SUBTITLE_OPTIONS=(
     "Club A"
     "Club B"
-    "Donald Indoor"
     "Club C"
+    "Donald Indoor"
+    "Club D"
     "Other"
 )
 

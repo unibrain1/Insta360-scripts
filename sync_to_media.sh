@@ -45,7 +45,7 @@ output "$SYNC_LOG" ""
 rsync_tmp=$(mktemp)
 rsync -avh --progress --ignore-existing --modify-window=1 \
     --exclude='.DS_Store' --exclude='.Spotlight-V100' --exclude='.Trashes' \
-    "$BASE_DIR/" "$MEDIA_DEST/" > "$rsync_tmp" 2>&1
+    "$BASE_DIR/" "$MEDIA_DEST/" | tee "$rsync_tmp" 2>&1
 sync_status=$?
 # Append all rsync details to the log file
 cat "$rsync_tmp" >> "$SYNC_LOG"

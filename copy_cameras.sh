@@ -37,7 +37,7 @@ sync_camera() {
         # Capture all rsync output to temp file
         rsync -avh --progress --ignore-existing --modify-window=1 \
             --exclude='.DS_Store' --exclude='.Spotlight-V100' --exclude='.Trashes' \
-            "$SOURCE/" "$DEST/" > "$rsync_tmp"
+            "$SOURCE/" "$DEST/" | tee "$rsync_tmp"
         # Show all lines except 'Skip existing' on the console
         grep -v "Skip existing" "$rsync_tmp"
         # Append all output (including skipped) to the log

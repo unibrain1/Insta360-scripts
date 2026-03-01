@@ -37,3 +37,4 @@ fi
 echo "----------------------------------------"
 
 echo "All steps completed successfully."
+read -p "Press ENTER to resume ..."
