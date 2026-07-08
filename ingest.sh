@@ -1,9 +1,11 @@
 #!/bin/bash
-# Insta360 Ingest — copies directly from mounted cameras to by_date, then syncs to Media.
+# Insta360 Ingest — copies directly from mounted cameras to by_date, then syncs to Media and NAS.
 
 BASE_DIR="/Users/USER/Movies/Insta360"
 BY_DATE_DIR="$BASE_DIR/by_date"
 MEDIA_DEST="/Volumes/Media/Insta360/by_date"
+NAS_MOUNT="/Volumes/home/USER"
+NAS_DEST="$NAS_MOUNT/Movies/Insta360/by_date"
 LOG="$BASE_DIR/scripts/ingest.log"
 
 CAMERAS=("INSTA360X4" "Insta360GO3")
@@ -245,6 +247,35 @@ if [[ -d "/Volumes/Media" ]]; then
 else
     say "${YELLOW}Media volume not mounted — skipping sync.${NC}"
     log "Media volume not mounted, skipped"
+fi
+
+# ── sync by_date → NAS ───────────────────────────────────────────────────────
+if [[ -d "$NAS_MOUNT" ]]; then
+    say "${BLUE}Syncing to NAS...${NC}"
+    log "Starting NAS sync"
+    mkdir -p "$NAS_DEST"
+    _rsync_tmp=$(mktemp)
+    rsync -avh --progress --ignore-existing --modify-window=1 \
+        --exclude='.DS_Store' --exclude='.Spotlight-V100' --exclude='.Trashes' \
+        "$BY_DATE_DIR/" "$NAS_DEST/" > "$_rsync_tmp" 2>&1
+    sync_status=$?
+    cat "$_rsync_tmp" >> "$LOG"
+    if [[ $sync_status -eq 0 ]]; then
+        read n_copied n_skipped < <(awk '
+            /Skip existing/ { s++ }
+            /to-check=/ && !/Skip existing/ { t++ }
+            END { print t+0, s+0 }
+        ' "$_rsync_tmp")
+        say "${GREEN}NAS sync complete:${NC} $n_copied copied, $n_skipped skipped"
+        log "NAS sync done: copied=$n_copied skipped=$n_skipped"
+    else
+        say "${RED}NAS sync FAILED (rsync exit $sync_status)${NC}"
+        log "NAS sync FAILED exit=$sync_status"
+    fi
+    rm -f "$_rsync_tmp"
+else
+    say "${YELLOW}NAS not mounted — skipping sync.${NC}"
+    log "NAS not mounted, skipped"
 fi
 
 say "${BLUE}========================================${NC}"
