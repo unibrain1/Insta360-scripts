@@ -4,9 +4,12 @@
 BASE_DIR="/Users/USER/Movies/Insta360"
 BY_DATE_DIR="$BASE_DIR/by_date"
 MEDIA_DEST="/Volumes/Media/Insta360/by_date"
-NAS_MOUNT="/Volumes/home/USER"
+NAS_MOUNT="/Volumes/home/USER"  # auto-mounted at login via ~/Library/LaunchAgents/com.local.nas-mount.plist
 NAS_DEST="$NAS_MOUNT/Movies/Insta360/by_date"
 LOG="$BASE_DIR/scripts/ingest.log"
+
+# Homebrew rsync 3.x — Apple's bundled 2.6.9 lacks --out-format
+RSYNC_BIN="/opt/homebrew/bin/rsync"
 
 CAMERAS=("INSTA360X4" "Insta360GO3")
 
@@ -17,6 +20,20 @@ SUBTITLE_OPTIONS=(
     "Donald Indoor"
     "Club D"
     "Other"
+)
+
+# ── rsync options ─────────────────────────────────────────────────────────────
+# -rt instead of -a: skips chown/chgrp/chmod, which SMB remaps anyway.
+# --out-format with a marker: one clean line per transferred file, easy to count.
+# --modify-window dropped: --ignore-existing never compares timestamps.
+RSYNC_OPTS=(
+    -rtvh
+    --ignore-existing
+    --out-format=XFER%n
+    --exclude=.DS_Store
+    --exclude=._*
+    --exclude=.Spotlight-V100
+    --exclude=.Trashes
 )
 
 # ── colors ────────────────────────────────────────────────────────────────────
@@ -47,6 +64,37 @@ find_cam_files() {
     find "$1" -maxdepth 1 -type f \
         ! -name '.*' ! -name 'Thumbs.db' ! -name '*.lrv' ! -name '*.thm' ! -name 'desktop.ini' \
         -print0
+}
+
+# ── sync helpers ──────────────────────────────────────────────────────────────
+# Runs one rsync, writing output to $3 and its exit code to $4.
+# Exit code goes to a file because bash 3.2 can't retrieve per-job status after wait.
+run_sync() {
+    local src="$1" dest="$2" outfile="$3" rcfile="$4"
+    mkdir -p "$dest" 2>/dev/null
+    "$RSYNC_BIN" "${RSYNC_OPTS[@]}" "$src" "$dest" > "$outfile" 2>&1
+    printf '%s' "$?" > "$rcfile"
+}
+
+# Reports results for one destination. Skipped is derived: total source files
+# minus transferred, since --ignore-existing prints nothing for skipped files.
+report_sync() {
+    local label="$1" outfile="$2" rcfile="$3" total="$4"
+    local rc copied skipped
+    rc=$(cat "$rcfile" 2>/dev/null || echo 1)
+    cat "$outfile" >> "$LOG"
+
+    if [[ "$rc" -eq 0 ]]; then
+        copied=$(grep -c '^XFER' "$outfile" | tr -d ' ')
+        copied=$(( copied ))
+        skipped=$(( total - copied ))
+        (( skipped < 0 )) && skipped=0
+        say "${GREEN}${label} sync complete:${NC} $copied copied, $skipped skipped"
+        log "${label} sync done: copied=$copied skipped=$skipped"
+    else
+        say "${RED}${label} sync FAILED (rsync exit $rc)${NC}"
+        log "${label} sync FAILED exit=$rc"
+    fi
 }
 
 # ── subtitle map (parallel arrays — bash 3.2 compatible) ─────────────────────
@@ -121,6 +169,12 @@ say "${BLUE}========================================"
 say "Insta360 Ingest"
 say "========================================${NC}"
 log "Starting ingest"
+
+if [[ ! -x "$RSYNC_BIN" ]]; then
+    say "${RED}rsync not found at $RSYNC_BIN — install with: brew install rsync${NC}"
+    log "ERROR rsync missing at $RSYNC_BIN"
+    exit 1
+fi
 
 mkdir -p "$BY_DATE_DIR"
 
@@ -220,62 +274,66 @@ fi
 
 say ""
 
-# ── sync by_date → Media volume ───────────────────────────────────────────────
+# ── sync by_date → Media and NAS, concurrently ───────────────────────────────
+# Both destinations are independent, so running them in parallel roughly halves
+# wall time and lets the NAS transfer use bandwidth the Media copy isn't.
+
+source_total=$(find "$BY_DATE_DIR" -type f ! -name '.*' 2>/dev/null | wc -l | tr -d ' ')
+
+media_pid=""; nas_pid=""
+media_out=""; media_rc=""; nas_out=""; nas_rc=""
+
 if [[ -d "/Volumes/Media" ]]; then
-    say "${BLUE}Syncing to Media volume...${NC}"
+    say "${BLUE}[$(date '+%H:%M:%S')] Media sync started...${NC}"
     log "Starting Media sync"
-    mkdir -p "$MEDIA_DEST"
-    _rsync_tmp=$(mktemp)
-    rsync -avh --progress --ignore-existing --modify-window=1 \
-        --exclude='.DS_Store' --exclude='.Spotlight-V100' --exclude='.Trashes' \
-        "$BY_DATE_DIR/" "$MEDIA_DEST/" > "$_rsync_tmp" 2>&1
-    sync_status=$?
-    cat "$_rsync_tmp" >> "$LOG"
-    if [[ $sync_status -eq 0 ]]; then
-        read m_copied m_skipped < <(awk '
-            /Skip existing/ { s++ }
-            /to-check=/ && !/Skip existing/ { t++ }
-            END { print t+0, s+0 }
-        ' "$_rsync_tmp")
-        say "${GREEN}Media sync complete:${NC} $m_copied copied, $m_skipped skipped"
-        log "Media sync done: copied=$m_copied skipped=$m_skipped"
-    else
-        say "${RED}Media sync FAILED (rsync exit $sync_status)${NC}"
-        log "Media sync FAILED exit=$sync_status"
-    fi
-    rm -f "$_rsync_tmp"
+    media_out=$(mktemp); media_rc=$(mktemp)
+    run_sync "$BY_DATE_DIR/" "$MEDIA_DEST/" "$media_out" "$media_rc" &
+    media_pid=$!
 else
     say "${YELLOW}Media volume not mounted — skipping sync.${NC}"
     log "Media volume not mounted, skipped"
 fi
 
-# ── sync by_date → NAS ───────────────────────────────────────────────────────
+if [[ ! -d "$NAS_MOUNT" ]]; then
+    say "${BLUE}NAS not mounted — attempting to mount smb://nas.example.com/home...${NC}"
+    log "NAS not mounted, attempting mount"
+    osascript -e 'mount volume "smb://nas.example.com/home"' >/dev/null 2>&1
+    for _i in {1..15}; do
+        sleep 1
+        [[ -d "$NAS_MOUNT" ]] && break
+    done
+fi
+
 if [[ -d "$NAS_MOUNT" ]]; then
-    say "${BLUE}Syncing to NAS...${NC}"
+    say "${BLUE}[$(date '+%H:%M:%S')] NAS sync started...${NC}"
     log "Starting NAS sync"
-    mkdir -p "$NAS_DEST"
-    _rsync_tmp=$(mktemp)
-    rsync -avh --progress --ignore-existing --modify-window=1 \
-        --exclude='.DS_Store' --exclude='.Spotlight-V100' --exclude='.Trashes' \
-        "$BY_DATE_DIR/" "$NAS_DEST/" > "$_rsync_tmp" 2>&1
-    sync_status=$?
-    cat "$_rsync_tmp" >> "$LOG"
-    if [[ $sync_status -eq 0 ]]; then
-        read n_copied n_skipped < <(awk '
-            /Skip existing/ { s++ }
-            /to-check=/ && !/Skip existing/ { t++ }
-            END { print t+0, s+0 }
-        ' "$_rsync_tmp")
-        say "${GREEN}NAS sync complete:${NC} $n_copied copied, $n_skipped skipped"
-        log "NAS sync done: copied=$n_copied skipped=$n_skipped"
-    else
-        say "${RED}NAS sync FAILED (rsync exit $sync_status)${NC}"
-        log "NAS sync FAILED exit=$sync_status"
-    fi
-    rm -f "$_rsync_tmp"
+    nas_out=$(mktemp); nas_rc=$(mktemp)
+    run_sync "$BY_DATE_DIR/" "$NAS_DEST/" "$nas_out" "$nas_rc" &
+    nas_pid=$!
 else
     say "${YELLOW}NAS not mounted — skipping sync.${NC}"
     log "NAS not mounted, skipped"
+fi
+
+if [[ -n "$media_pid" || -n "$nas_pid" ]]; then
+    say "${BLUE}Transferring (tail -f \"$LOG\" in another window for detail)...${NC}"
+
+    if [[ -n "$media_pid" ]]; then
+        wait "$media_pid"
+        say "${GREEN}[$(date '+%H:%M:%S')] Media sync finished.${NC}"
+        log "Media sync finished"
+    fi
+    if [[ -n "$nas_pid" ]]; then
+        wait "$nas_pid"
+        say "${GREEN}[$(date '+%H:%M:%S')] NAS sync finished.${NC}"
+        log "NAS sync finished"
+    fi
+
+    say "----------------------------------------"
+    [[ -n "$media_out" ]] && report_sync "Media" "$media_out" "$media_rc" "$source_total"
+    [[ -n "$nas_out"   ]] && report_sync "NAS"   "$nas_out"   "$nas_rc"   "$source_total"
+
+    rm -f "$media_out" "$media_rc" "$nas_out" "$nas_rc"
 fi
 
 say "${BLUE}========================================${NC}"
