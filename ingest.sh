@@ -4,6 +4,7 @@
 BASE_DIR="/Users/USER/Movies/Insta360"
 BY_DATE_DIR="$BASE_DIR/by_date"
 MEDIA_DEST="/Volumes/Media/Insta360/by_date"
+NAS_HOST="nas.example.com"
 NAS_MOUNT="/Volumes/home/USER"  # auto-mounted at login via ~/Library/LaunchAgents/com.local.nas-mount.plist
 NAS_DEST="$NAS_MOUNT/Movies/Insta360/by_date"
 LOG="$BASE_DIR/scripts/ingest.log"
@@ -58,6 +59,11 @@ say() {
     printf '%s\n' "$plain" >> "$LOG"
 }
 
+
+# NAS is only reachable on the home network. Away from home the name resolves
+# to a public address where SMB never answers, so probe port 445 with a short
+# timeout instead of letting the mount attempt hang.
+nas_reachable() { nc -z -G 2 "$NAS_HOST" 445 >/dev/null 2>&1; }
 
 # find camera files — exclusions defined once, used in both passes
 find_cam_files() {
@@ -294,10 +300,15 @@ else
     log "Media volume not mounted, skipped"
 fi
 
-if [[ ! -d "$NAS_MOUNT" ]]; then
-    say "${BLUE}NAS not mounted — attempting to mount smb://nas.example.com/home...${NC}"
+nas_skipped=""
+if [[ ! -d "$NAS_MOUNT" ]] && ! nas_reachable; then
+    nas_skipped=1
+    say "${YELLOW}NAS unreachable ($NAS_HOST) — not at home? Skipping NAS sync.${NC}"
+    log "NAS unreachable, skipped"
+elif [[ ! -d "$NAS_MOUNT" ]]; then
+    say "${BLUE}NAS not mounted — attempting to mount smb://$NAS_HOST/home...${NC}"
     log "NAS not mounted, attempting mount"
-    osascript -e 'mount volume "smb://nas.example.com/home"' >/dev/null 2>&1
+    osascript -e "mount volume \"smb://$NAS_HOST/home\"" >/dev/null 2>&1
     for _i in {1..15}; do
         sleep 1
         [[ -d "$NAS_MOUNT" ]] && break
@@ -310,7 +321,7 @@ if [[ -d "$NAS_MOUNT" ]]; then
     nas_out=$(mktemp); nas_rc=$(mktemp)
     run_sync "$BY_DATE_DIR/" "$NAS_DEST/" "$nas_out" "$nas_rc" &
     nas_pid=$!
-else
+elif [[ -z "$nas_skipped" ]]; then
     say "${YELLOW}NAS not mounted — skipping sync.${NC}"
     log "NAS not mounted, skipped"
 fi

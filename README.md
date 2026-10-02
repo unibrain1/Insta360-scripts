@@ -19,6 +19,24 @@ This repository contains workflow automation scripts for managing Insta360 camer
    ```
 3. Check the log files for details (not tracked in git).
 
+## Automatic start on camera mount
+
+`com.local.insta360-ingest.plist` is a LaunchAgent. It runs `on-mount.sh` each time a volume mounts. When an Insta360 camera is mounted, `on-mount.sh` opens `ingest.sh` in a Terminal window. It opens one window for each camera mount.
+
+Install:
+
+```sh
+cp com.local.insta360-ingest.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.insta360-ingest.plist
+```
+
+Remove:
+
+```sh
+launchctl bootout gui/$(id -u)/com.local.insta360-ingest
+rm ~/Library/LaunchAgents/com.local.insta360-ingest.plist
+```
+
 ## Notes
 - Only the `scripts` directory is in version control.
 - Log files (`*.log`) are excluded via `.gitignore`.
