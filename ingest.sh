@@ -18,6 +18,11 @@ RSYNC_BIN="/opt/homebrew/bin/rsync"
 
 CAMERAS=("INSTA360X4" "Insta360GO3")
 
+# Date folders older than this many months can be removed from this Mac after
+# the sync. The script asks first, and only removes folders that are on both
+# Media and the NAS.
+KEEP_MONTHS=3
+
 SUBTITLE_OPTIONS=(
     "Club A"
     "Club B"
@@ -59,8 +64,9 @@ say() {
     printf '%b\n' "$*"
     local plain="$*"
     if [[ -t 1 ]]; then
-        plain="${plain//$RED/}"; plain="${plain//$GREEN/}"
-        plain="${plain//$YELLOW/}"; plain="${plain//$BLUE/}"; plain="${plain//$NC/}"
+        # Quote the patterns: unquoted, the "[" in each color code is a glob.
+        plain="${plain//"$RED"/}"; plain="${plain//"$GREEN"/}"
+        plain="${plain//"$YELLOW"/}"; plain="${plain//"$BLUE"/}"; plain="${plain//"$NC"/}"
     fi
     printf '%s\n' "$plain" >> "$LOG"
 }
@@ -380,6 +386,116 @@ if [[ -n "$media_pid" || -n "$nas_pid" ]]; then
 
     rm -f "$media_out" "$media_rc" "$nas_out" "$nas_rc"
 fi
+
+# ── remove old date folders from this Mac ────────────────────────────────────
+# A folder is a candidate when the date in its name is more than KEEP_MONTHS
+# months ago. It is removed only when each file in it is on Media and on the
+# NAS with the same size, and only after the user types y.
+
+# Prints a size in KB as GB with one decimal place.
+kb_to_gb() { awk -v kb="$1" 'BEGIN { printf "%.1f", kb / 1048576 }'; }
+
+# Returns 0 when each file in $1 has a copy with the same size in $2 and $3.
+# Prints the first file that fails, with the reason.
+folder_backed_up() {
+    local dir="$1" media_dir="$2" nas_dir="$3" f rel size
+    while IFS= read -r -d '' f; do
+        rel="${f#"$dir"/}"
+        size=$(stat -f %z "$f")
+        if [[ ! -f "$media_dir/$rel" ]]; then printf 'not on Media: %s' "$rel"; return 1; fi
+        if [[ ! -f "$nas_dir/$rel" ]]; then printf 'not on NAS: %s' "$rel"; return 1; fi
+        if [[ "$(stat -f %z "$media_dir/$rel")" != "$size" ]]; then printf 'size differs on Media: %s' "$rel"; return 1; fi
+        if [[ "$(stat -f %z "$nas_dir/$rel")" != "$size" ]]; then printf 'size differs on NAS: %s' "$rel"; return 1; fi
+    done < <(find "$dir" -type f ! -name '.*' -print0)
+    return 0
+}
+
+cleanup_old_folders() {
+    local cutoff dir name media_dir nas_dir reason kb count
+    local -a remove_dirs=() remove_info=()
+    local total_kb=0 kept=0
+
+    cutoff=$(date -v-"${KEEP_MONTHS}"m +%Y-%m-%d)
+    say ""
+    say "${BLUE}Checking for folders older than $cutoff ($KEEP_MONTHS months)...${NC}"
+    log "Cleanup check: cutoff=$cutoff"
+
+    if [[ ! -d "$MEDIA_DEST" || "$NAS_MOUNT" == "/Volumes/Media" ]]; then
+        say "${YELLOW}Media drive not mounted — no folders removed.${NC}"
+        log "Cleanup skipped: Media not mounted"
+        return
+    fi
+    if [[ -z "$NAS_DEST" || ! -d "$NAS_DEST" ]]; then
+        say "${YELLOW}NAS not mounted — no folders removed.${NC}"
+        log "Cleanup skipped: NAS not mounted"
+        return
+    fi
+
+    while IFS= read -r -d '' dir; do
+        name="${dir##*/}"
+        [[ "${name:0:10}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
+        [[ "${name:0:10}" < "$cutoff" ]] || continue
+
+        media_dir="$MEDIA_DEST/$name"
+        nas_dir="$NAS_DEST/$name"
+        if reason=$(folder_backed_up "$dir" "$media_dir" "$nas_dir"); then
+            kb=$(du -sk "$dir" | cut -f1)
+            count=$(find "$dir" -type f ! -name '.*' | wc -l | tr -d ' ')
+            remove_dirs+=("$dir")
+            remove_info+=("$name ($count files, $(kb_to_gb "$kb") GB)")
+            (( total_kb += kb ))
+        else
+            say "${YELLOW}[KEEP]${NC} $name — $reason"
+            log "Cleanup KEEP $name: $reason"
+            (( kept++ ))
+        fi
+    done < <(find "$BY_DATE_DIR" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
+
+    if [[ ${#remove_dirs[@]} -eq 0 ]]; then
+        say "${GREEN}No old folders to remove.${NC}"
+        log "Cleanup: nothing to remove (kept=$kept)"
+        return
+    fi
+
+    say "These folders are on Media and on the NAS:"
+    local i
+    for i in "${!remove_info[@]}"; do say "  ${remove_info[$i]}"; done
+
+    local answer=""
+    read -rp "Remove ${#remove_dirs[@]} folders ($(kb_to_gb "$total_kb") GB) from this Mac? [y/N] " answer < /dev/tty
+    if [[ ! "$answer" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        say "No folders removed."
+        log "Cleanup declined (${#remove_dirs[@]} folders)"
+        return
+    fi
+
+    local removed=0 f
+    for dir in "${remove_dirs[@]}"; do
+        name="${dir##*/}"
+        # Check again just before removal, in case a file changed since the list.
+        if ! reason=$(folder_backed_up "$dir" "$MEDIA_DEST/$name" "$NAS_DEST/$name"); then
+            say "${YELLOW}[KEEP]${NC} $name — $reason"
+            log "Cleanup KEEP $name: $reason"
+            continue
+        fi
+        while IFS= read -r -d '' f; do
+            rm -f "$f"
+        done < <(find "$dir" -type f ! -name '.*' -print0)
+        find "$dir" -type f \( -name '.DS_Store' -o -name '._*' \) -delete
+        if rmdir "$dir" 2>/dev/null; then
+            say "${GREEN}[REMOVED]${NC} $name"
+            log "Cleanup REMOVED $name"
+            (( removed++ ))
+        else
+            say "${YELLOW}[PARTIAL]${NC} $name — files removed, but the folder is not empty"
+            log "Cleanup PARTIAL $name: folder not empty"
+        fi
+    done
+    say "${GREEN}Cleanup complete:${NC} $removed of ${#remove_dirs[@]} folders removed"
+    log "Cleanup done: removed=$removed of ${#remove_dirs[@]}"
+}
+
+cleanup_old_folders
 
 say "${BLUE}========================================${NC}"
 read -rp "Press ENTER to close..."
