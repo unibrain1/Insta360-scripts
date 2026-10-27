@@ -5,11 +5,10 @@ BASE_DIR="/Users/USER/Movies/Insta360"
 BY_DATE_DIR="$BASE_DIR/by_date"
 MEDIA_DEST="/Volumes/Media/Insta360/by_date"
 NAS_HOST="nas.example.com"
-NAS_SHARE="Media"
-# The NAS share is also named "Media", so macOS mounts it at /Volumes/Media-1
-# when the local Media drive is already mounted. The suffix depends on mount
-# order, so find_nas_mount looks up the real mount point. NAS_MOUNT and
-# NAS_DEST are set after that lookup, in the sync section.
+NAS_SHARE="MediaArchive"
+# macOS can add a suffix to the mount point (for example /Volumes/MediaArchive-1),
+# so find_nas_mount looks up the real mount point. NAS_MOUNT and NAS_DEST are
+# set after that lookup, in the sync section.
 NAS_SUBDIR="Insta360/by_date"
 LOG="$BASE_DIR/scripts/ingest.log"
 
@@ -324,9 +323,7 @@ media_out=""; media_rc=""; nas_out=""; nas_rc=""
 
 NAS_MOUNT=$(find_nas_mount)
 
-# If the local drive is absent, the NAS share can take the /Volumes/Media name.
-# Do not treat the NAS as the local Media drive.
-if [[ -d "/Volumes/Media" && "$NAS_MOUNT" != "/Volumes/Media" ]]; then
+if [[ -d "/Volumes/Media" ]]; then
     say "${BLUE}[$(date '+%H:%M:%S')] Media sync started...${NC}"
     log "Starting Media sync"
     media_out=$(mktemp); media_rc=$(mktemp)
@@ -420,7 +417,7 @@ cleanup_old_folders() {
     say "${BLUE}Checking for folders older than $cutoff ($KEEP_MONTHS months)...${NC}"
     log "Cleanup check: cutoff=$cutoff"
 
-    if [[ ! -d "$MEDIA_DEST" || "$NAS_MOUNT" == "/Volumes/Media" ]]; then
+    if [[ ! -d "$MEDIA_DEST" ]]; then
         say "${YELLOW}Media drive not mounted — no folders removed.${NC}"
         log "Cleanup skipped: Media not mounted"
         return
