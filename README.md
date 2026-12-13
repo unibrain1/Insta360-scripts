@@ -1,47 +1,154 @@
-# Insta360 Workflow Scripts
+# Insta360 scripts
 
-This repository contains workflow automation scripts for managing Insta360 camera files on macOS. Only the `scripts` directory is tracked in this repository. Log files are excluded from source control.
+Scripts for Insta360 Go 3 footage on macOS. They do two jobs:
 
-## Scripts Overview
+1. **Ingest.** Copy the footage from the camera to `by_date` and to the Media drive and NAS.
+2. **Match videos.** Turn USPSA match clips into stabilized stage videos and one match video, using your PractiScore data.
 
-- **copy_cameras.sh**: Copies files from mounted Insta360 cameras to the working directory.
-- **organize_by_date.sh**: Organizes copied files into date-based folders.
-- **sync_to_media.sh**: Syncs the organized files to an external media volume.
-- **insta360_workflow.sh**: Driver script that runs the above scripts in sequence, stopping on error.
-- **insta360_common.sh**: Shared functions and configuration for all scripts.
+Only this `scripts` folder is in git. Log files are not.
 
-## Usage
+## Requirements
 
-1. Make sure your cameras and media volume are mounted.
-2. Run the workflow:
-   ```sh
-   ./insta360_workflow.sh
-   ```
-3. Check the log files for details (not tracked in git).
+- macOS, Google Chrome, Gyroflow (`/Applications/Gyroflow.app`), ffmpeg, Homebrew rsync 3.x.
+- The Python of the `openai-whisper` install. It has numpy, Pillow and whisper. The scripts name its path at the top of each file.
+- A PractiScore account that you can sign in to in Chrome.
 
-## Automatic start on camera mount
+## Folders
 
-`com.local.insta360-ingest.plist` is a LaunchAgent. It runs `on-mount.sh` each time a volume mounts. When an Insta360 camera is mounted, `on-mount.sh` opens `ingest.sh` in a Terminal window. It opens one window for each camera mount.
+| Folder | What it holds |
+|---|---|
+| `~/Movies/Insta360/by_date/<date> - <label>` | The raw clips. Never changed by the match tools. |
+| `~/Movies/Insta360/edited/<folder>` | The stage videos and match videos of one by_date folder. |
+| `edited/<folder>/match_data` | The PractiScore data, the match link, and the data files of the tools (see below). |
+| `edited/_app` | The queue of the app, its token, the picture cache. |
 
-Install:
+## 1. Ingest
+
+`com.local.insta360-ingest.plist` is a LaunchAgent. It runs `on-mount.sh` each time a volume mounts. When an Insta360 camera mounts, `on-mount.sh` opens `ingest.sh` in a Terminal window.
+
+`ingest.sh` does these steps:
+
+1. Copies new files to `by_date/<date> - <label>`. It asks for a label for each new date.
+2. Syncs `by_date` to the Media drive and to the NAS.
+3. Offers to remove old folders from the Mac. Answer **N** unless you want that.
+4. Asks "Open the match video app?". Answer **Y** to start step 2 of this document.
+
+Install the LaunchAgent:
 
 ```sh
 cp com.local.insta360-ingest.plist ~/Library/LaunchAgents/
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.insta360-ingest.plist
 ```
 
-Remove:
+Remove it:
 
 ```sh
 launchctl bootout gui/$(id -u)/com.local.insta360-ingest
 rm ~/Library/LaunchAgents/com.local.insta360-ingest.plist
 ```
 
-## Notes
-- Only the `scripts` directory is in version control.
-- Log files (`*.log`) are excluded via `.gitignore`.
-- Scripts are designed for macOS and may require minor adjustments for Linux.
+## 2. Match videos
 
----
+### Set up once
 
-© 2025 unibrain1. All rights reserved.
+1. In Chrome, open `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, and pick `scripts/matchapp/extension`. The extension has a fixed ID (`onnpfckngiabdiaekhfeebakkllmkdgb`). Reload it after a change of its files.
+2. Sign in to PractiScore in Chrome.
+
+### The steps
+
+1. `launch.sh` starts the app on `http://127.0.0.1:8765` and opens PractiScore in Chrome. `ingest.sh` runs it for you. Click the **M** icon in Chrome to open the app in the side panel. Chrome does not let a script open the panel.
+2. **Scan my profile** reads your match list from PractiScore. The app matches each folder to a match from the clip dates and the title. It runs by itself when the panel opens.
+3. **Capture** (or **Capture all**) reads the match data and your places from PractiScore. The app checks the dates of your own scores against the clip dates. A mismatch holds the capture until you press **Save anyway** or **Cancel**.
+4. **Process** is the first pass. It makes the horizontal stage videos only. Each match then shows **Ready to review**.
+5. **Review clips** shows every clip with a preview. Change the start or the end with the `− value +` steppers (0.25 s steps), type a fix in words and press **Suggest**, remove a clip, or use a "not used" clip as a stage. Press **Apply** to render only the clips that changed.
+6. **Finalize** makes the vertical stage videos and the match videos (horizontal and vertical). A multi-day match also gets one combined video. Output: `edited/<folder>/Match - horizontal.mp4` and `Match - vertical.mp4`.
+
+**Skip** removes a folder from the run. **Start over** removes the captured data of a match. **Process again** runs a finished match again.
+
+### Any folder
+
+`run_match.sh "/path/to/folder"` adds a folder that is not in `by_date`. You can also use **Add folder…** in the app.
+
+### Settings: `config.json`
+
+| Section | What it controls |
+|---|---|
+| `shooter` | Your member number and name. |
+| `paths` | by_date, edited, Gyroflow and the font. |
+| `matching` | The camera time zone, the speech model, the time gaps, the end-call prompt. |
+| `timing` | Seconds kept before the beep, after the last shot, fades, card lengths. |
+| `framing` | Gyroflow smoothing, horizon lock, look-down angle. |
+| `video` | Frame rate, sizes, and the speed settings below. |
+| `overlay` | The timer box: size, position, fonts, colors, text. |
+| `cards` | The title, stage and closing cards: text templates and colors. |
+
+Speed settings in `video`:
+
+- `stage_encoder` and `build_encoder`: `videotoolbox` (the Mac video chip, fast) or `x264` (slower, a little sharper).
+- `stage_bitrate_mbps`, `build_bitrate_mbps`: bitrate of the video chip encoder.
+- `render_jobs`: clips rendered at the same time. 3 is the fastest on a 10-core Mac.
+- `build_preset`: x264 speed when the encoder is `x264`.
+
+A different config file for a test: set `MATCH_CONFIG=/path/to/config.json`.
+
+### Fix one clip: `overrides.json`
+
+The review screen writes `edited/<folder>/match_data/overrides.json` for you. You can also edit it. Each key is a clip file name:
+
+```json
+{
+  "PRO_VID_20261010_105641_00_023.mp4": {
+    "end_pad": 2.0,
+    "start_pad": -1.0
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `skip` | `true` removes the clip from the match video. |
+| `stage` | Use this stage number for the clip. |
+| `beep` | The time of the start beep in the raw clip (seconds). |
+| `start`, `end` | Set the cut times in the raw clip. |
+| `start_pad`, `end_pad` | Move the automatic start or end. A negative `start_pad` starts earlier. A positive `end_pad` ends later. |
+| `look_down` | Tilt of the view in degrees. |
+
+A change renders again only that clip. `"_folder": {"clock_offset_hours": -1}` sets the clock correction of the whole folder.
+
+### Rules the tools follow
+
+- The video starts 1 s before the beep. It ends 1 s after your last shot at the earliest, and just before "If you are finished" when the RO says it. With no end call, it ends 3 s after the last shot.
+- A whole-hour error of the camera clock is found by itself. A beep that does not fit the end call is replaced by another beep of the clip.
+- A clip whose raw footage ends before your last shot gets a warning. No setting can add footage.
+- A clip with no beep, or with no stage that fits, is left out. The review screen lists it under "Not used".
+
+### Data files in `match_data`
+
+| File | What it holds |
+|---|---|
+| `<id>_match_def.json`, `<id>_match_scores.json` | The PractiScore data (shot times). |
+| `results.json` | Your places: match, each stage, division and overall. |
+| `state.json` | What the tools found and rendered for each clip, and the saved end-call words. |
+| `overrides.json` | Your fixes. |
+| `cut_log.csv` | `state.json` as a table. |
+| `*.webloc` | A link to the match page. |
+
+### Command line
+
+```sh
+./cut_reframe.py "by_date/<folder>" [--orientation horizontal|vertical|both] [--only CLIP.mp4] [--force] [--dry-run]
+./build_match.py "edited/<folder>" [more folders] [--combined-dir DIR]
+```
+
+`cut_reframe.py` makes the stage videos. `build_match.py` joins them into the match videos.
+
+### Security
+
+The app listens on `127.0.0.1` only. Each call needs a token. Only the pinned extension can call it from a browser. The page cannot be shown in a frame of another site.
+
+### If something fails
+
+- **"PractiScore shows its bot check"** (403): finish the check in the PractiScore tab, sign in, and press **Capture** again.
+- **The side panel is empty or says the app is not running:** run `scripts/launch.sh`.
+- **A button does nothing:** reload the extension at `chrome://extensions`, then reload the page.
+- **A clip will not play in the review screen:** the match was being rendered. Wait until it is done and reload the page.
