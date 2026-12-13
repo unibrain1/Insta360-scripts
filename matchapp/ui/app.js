@@ -33,28 +33,41 @@ const forget = (id) => async () => {
   refresh();
 };
 
+const shortName = (n) => n.replace(/\s+Presented by.*$/i, "").replace(/\s*\|.*$/, "");
+const prettyDate = (iso) => { const d = new Date(iso + "T12:00:00"); return isNaN(d) ? iso : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
+const ordinal = (n) => { const v = n % 100, s = ["th", "st", "nd", "rd"]; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
+
 function banner() {
   const ms = STATE.matches, needs = ms.filter(m => m.state === "needs_data").length, ready = ms.filter(m => m.state === "ready").length;
-  const c = STATE.capture, fresh = c.text && (Date.now() / 1000 - c.at) < 600;
+  const c = STATE.capture, fresh = c.at && (Date.now() / 1000 - c.at) < 600, d = c.detail;
   const b = document.getElementById("banner");
   b.replaceChildren();
-  let title, text, cls = "";
-  if (STATE.progress.running) { title = "Processing"; text = "Cutting and rendering videos. Watch the log at the bottom. A notification shows when each match is done."; }
-  else if (fresh && c.kind === "error") { title = "Capture failed"; text = c.text; cls = "error"; }
-  else if (c.pending) {
-    title = "Check this match before it is saved"; text = c.text; cls = "error";
-    b.className = cls;
-    b.append(el("b", {}, title), el("div", {}, text), el("div", { class: "row" },
-      el("button", { class: "primary", onclick: async () => { try { await api(`/api/match/${c.pending}/confirm`, {}); } catch (e) { alert(e.message); } refresh(); } }, "Save anyway"),
-      el("button", { onclick: async () => { try { await api(`/api/match/${c.pending}/cancel`, {}); } catch (e) { alert(e.message); } refresh(); } }, "Cancel")));
-    return;
+  const line = (t, cls = "") => el("div", { class: "line " + cls }, t);
+  const facts = () => d ? [line("• " + prettyDate(d.date) + " · " + d.stages + " stages", "meta"),
+    line("• " + d.division + " · " + ordinal(d.place) + " of " + d.total + " overall", "meta")] : [];
+  const btn = (label, path, cls = "") => el("button", { class: cls, onclick: async () => { try { await api(path, {}); } catch (e) { alert(e.message); } refresh(); } }, label);
+  let cls = "", kids = [];
+  if (STATE.progress.running) {
+    kids = [el("b", {}, "Processing"), line("Watch the log at the bottom.", "meta"), line("A notification shows when each match is done.", "meta")];
+  } else if (c.pending && d) {
+    cls = "error";
+    kids = [el("b", {}, "Check this match before it is saved"), line(shortName(d.name)), ...facts(), ...c.problems.map(p => line("⚠ " + p)),
+      el("div", { class: "row" }, btn("Save anyway", `/api/match/${c.pending}/confirm`, "primary"), btn("Cancel", `/api/match/${c.pending}/cancel`))];
+  } else if (fresh && c.kind === "error") {
+    cls = "error"; kids = [el("b", {}, "Capture failed"), line(c.text)];
+  } else if (fresh && c.kind === "info") {
+    cls = "busy"; kids = [el("b", {}, "Capturing…"), line(c.text)];
+  } else {
+    if (fresh && c.kind === "ok" && d) kids.push(line("✓ Saved: " + shortName(d.name), "ok"), ...facts(), el("div", { class: "gap" }));
+    if (needs) {
+      kids.push(el("b", {}, `Next: ${needs} match${needs > 1 ? "es" : ""} need data`),
+        line("1. Open the match page in the PractiScore tab."), line("2. Press Capture on that match below."), line("Or press Skip if it was not a match.", "meta"));
+      if (ready) kids.push(line(`${ready} ready. You can press Process now.`, "ok"));
+    } else if (ready) { cls = "ok"; kids.push(el("b", {}, "Ready to process"), line("Press Process at the bottom.")); }
+    else kids.push(el("b", {}, "Nothing to do"), line("Plug in the camera, or press Add folder.", "meta"));
   }
-  else if (fresh && c.kind === "info") { title = "Capturing…"; text = c.text; cls = "busy"; }
-  else if (needs) { title = `Step 1: get the match data (${needs} left)`; text = (fresh && c.kind === "ok" ? c.text + " " : "") + "In the PractiScore tab, open the match page for one match below. Then press Capture on that match. Or press Skip if it was not a match." + (ready ? ` You can press Process now. It handles the ${ready} ready match(es) and leaves the others.` : ""); }
-  else if (ready) { title = "Step 2: process"; text = (fresh && c.kind === "ok" ? c.text + " " : "") + "Every match has data or is skipped. Press Process at the bottom."; cls = "ok"; }
-  else { title = "Nothing to do"; text = "Plug in the camera, or press Add folder."; }
   b.className = cls;
-  b.append(el("b", {}, title), el("div", {}, text));
+  b.append(...kids);
 }
 
 function card(m) {

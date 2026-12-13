@@ -41,7 +41,7 @@ TOKEN_FILE = APP_DIR / "token"
 PYTHON = sys.executable
 LOCK = threading.RLock()
 PROGRESS = {"running": False, "lines": [], "current": "", "match_no": 0, "matches_total": 0, "phase": "", "step_done": 0, "step_total": 0}
-CAPTURE = {"text": "", "kind": "info", "at": 0, "pending": ""}   # last message from the extension
+CAPTURE = {"text": "", "kind": "info", "at": 0, "pending": "", "problems": [], "detail": None}   # last message from the extension
 
 
 # ---------------------------------------------------------------- queue file
@@ -156,6 +156,14 @@ def my_score_dates(defn, scores, results):
                     continue
                 out.add(t.astimezone().date())
     return out
+
+
+def capture_detail(body):
+    """The facts about a capture, for the banner."""
+    d, r = body["match_def"], body["results"]
+    ov = (r.get("match") or {}).get("overall") or ["?", "?", "?"]
+    return {"name": d.get("match_name", "?"), "date": str(d.get("match_date", ""))[:10], "stages": len(d.get("match_stages", [])),
+            "division": r.get("division_name", "?"), "place": ov[0], "total": ov[2]}
 
 
 def check_capture(q, m, body):
@@ -421,17 +429,17 @@ class Handler(BaseHTTPRequestHandler):
             q["active"] = body["match"]
             return {"ok": True}
         if path == "/api/status":
-            CAPTURE.update(text=str(body.get("text", ""))[:300], kind=str(body.get("kind", "info"))[:10], at=time.time(), pending="")
+            CAPTURE.update(text=str(body.get("text", ""))[:300], kind=str(body.get("kind", "info"))[:10], at=time.time(), pending="", problems=[], detail=None)
             return {"ok": True}
         if path == "/api/match/data":
             m = find_match(q, body["match"])
             summary, problems = check_capture(q, m, body)
             if problems:
                 PENDING[m["id"]] = body
-                CAPTURE.update(text=" ".join(problems) + " Captured: " + summary, kind="warn", at=time.time(), pending=m["id"])
+                CAPTURE.update(text="", problems=problems, detail=capture_detail(body), kind="warn", at=time.time(), pending=m["id"])
                 return {"ok": False, "needs_confirm": True}
             save_match_data(q, m, body)
-            CAPTURE.update(text="Saved. " + summary, kind="ok", at=time.time(), pending="")
+            CAPTURE.update(text="Saved", problems=[], detail=capture_detail(body), kind="ok", at=time.time(), pending="")
             return {"ok": True, "message": m["message"]}
         if len(parts) == 4 and parts[1] == "match" and parts[3] in ("confirm", "cancel"):
             m = find_match(q, parts[2])
@@ -440,7 +448,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Nothing is waiting for confirmation")
             if parts[3] == "confirm":
                 save_match_data(q, m, body)
-                CAPTURE.update(text="Saved. " + check_capture(q, m, body)[0], kind="ok", at=time.time(), pending="")
+                CAPTURE.update(text="Saved", problems=[], detail=capture_detail(body), kind="ok", at=time.time(), pending="")
             else:
                 CAPTURE.update(text="Capture cancelled. Nothing was saved.", kind="info", at=time.time(), pending="")
             return {"ok": True}

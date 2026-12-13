@@ -30,3 +30,4 @@ footer { border-top:1px solid var(--line); padding:8px 16px; background:#101215;
 #banner.busy { border-color:var(--warn); background:#262114; } #banner div { margin-top:2px; }
 @media (max-width: 600px) { .card { flex-direction:column; } .actions { flex-direction:row; flex-wrap:wrap; align-self:stretch; } header { flex-wrap:wrap; } }
 #banner .row { margin-top:8px; display:flex; gap:8px; }
+#banner .line { margin:1px 0; } #banner .meta { color:var(--muted); font-size:12.5px; } #banner .ok { color:var(--ok); } #banner .gap { height:8px; order:0; }
