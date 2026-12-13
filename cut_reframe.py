@@ -12,9 +12,9 @@ folder that holds match_def.json, match_scores.json and results.json.
 Each clip: find the beep, match it to a stage of your score record, cut from 1 second before
 the beep to just before "If you are finished", stabilize and level it with Gyroflow, draw the
 timer and shot overlay, and freeze the last frame for 1 second with the stage card on it.
-Clips with no beep or no stage match are listed in cut_log.csv and left out.
+Clips with no beep or no stage match are listed in match_data/cut_log.csv and left out.
 Run it again after a change. Clips that are already rendered with the same settings are kept.
-Your changes for a clip go in OUT/overrides.json, for example
+Your changes for a clip go in OUT/match_data/overrides.json, for example
   {"PRO_VID_x.mp4": {"skip": true}}  {"PRO_VID_x.mp4": {"stage": 4, "beep": 12.3, "end": 40.0, "look_down": 8}}
   {"PRO_VID_x.mp4": {"end_pad": 3}}   (end 3 seconds later)   {"PRO_VID_x.mp4": {"start_pad": -1}}   (start 1 second earlier)
 

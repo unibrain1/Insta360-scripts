@@ -17,7 +17,7 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const c of kids.flat()) e.append(c.nodeType ? c : document.createTextNode(c));
   return e;
 };
-const LABEL = { needs_data: "Needs match data", ready: "Ready", skipped: "Skipped", done: "Done", processing: "Processing", error: "Error" };
+const LABEL = { needs_data: "Needs match data", ready: "Ready", review: "Ready to review", skipped: "Skipped", done: "Done", processing: "Processing", error: "Error" };
 
 // Ask the extension to work. It reads PractiScore in the browser tab.
 // In the side panel the parent page passes the message on. In a normal tab, a content script of the extension listens on this page.
@@ -40,6 +40,7 @@ const ordinal = (n) => { const v = n % 100, s = ["th", "st", "nd", "rd"]; return
 
 function banner() {
   const ms = STATE.matches, needs = ms.filter(m => m.state === "needs_data").length, ready = ms.filter(m => m.state === "ready").length;
+  const inReview = ms.filter(m => m.state === "review").length;
   const c = STATE.capture, fresh = c.at && (Date.now() / 1000 - c.at) < 600, d = c.detail;
   const b = document.getElementById("banner");
   b.replaceChildren();
@@ -68,8 +69,15 @@ function banner() {
       const matched = ms.filter(m => m.state === "needs_data" && m.suggest).length;
       if (matched) kids.push(el("div", { class: "row" }, el("button", { class: "primary", onclick: () => send({ type: "matchapp-capture", all: true }) }, `Capture all ${matched} matched`)));
       if (ready) kids.push(line(`${ready} ready. You can press Process now.`, "ok"));
-    } else if (ready) { cls = "ok"; kids.push(el("b", {}, "Ready to process"), line("Press Process at the bottom.")); }
-    else kids.push(el("b", {}, "Nothing to do"), line("Plug in the camera, or press Add folder.", "meta"));
+    } else if (ready) {
+      cls = "ok";
+      kids.push(el("b", {}, "Ready to process"), line("Process makes the horizontal videos first. You then review them."), line("Press Process at the bottom.", "meta"));
+    } else if (inReview) {
+      cls = "ok";
+      kids.push(el("b", {}, `Next: review ${inReview} match${inReview > 1 ? "es" : ""}`), line("1. Press Review clips on a match. Fix what you find."),
+        line("2. Press Finalize. It makes the vertical videos and the match videos."),
+        el("div", { class: "row" }, el("button", { class: "primary", onclick: async () => { for (const m of ms.filter(x => x.state === "review")) { try { await api(`/api/match/${m.id}/finalize`, {}); } catch (e) { alert(e.message); break; } } refresh(); } }, inReview > 1 ? `Finalize all ${inReview}` : "Finalize")));
+    } else kids.push(el("b", {}, "Nothing to do"), line("Plug in the camera, or press Add folder.", "meta"));
   }
   b.className = cls;
   b.append(...kids);
@@ -82,12 +90,12 @@ const mediaUrl = (kind, folder, file) => `/${kind}?folder=${encodeURIComponent(f
 async function openReview(id) {
   REVIEW.open = true; REVIEW.match = id; REVIEW.proposal = {};
   await loadReview();
-  document.querySelectorAll(".listing, #banner").forEach(n => n.hidden = true);
+  document.querySelectorAll(".listing, #banner, #scan, #addFolder").forEach(n => n.hidden = true);
   document.getElementById("review").hidden = false;
 }
 function closeReview() {
   REVIEW.open = false;
-  document.querySelectorAll(".listing, #banner").forEach(n => n.hidden = false);
+  document.querySelectorAll(".listing, #banner, #scan, #addFolder").forEach(n => n.hidden = false);
   document.getElementById("review").hidden = true;
   refresh();
 }
@@ -121,6 +129,32 @@ const changeText = (c) => {
   return parts.join(", ") || "no change";
 };
 
+// A stepper for a time shift of the cut: - value +. The step is 0.25 s. The value is the shift from the automatic cut.
+const STEP = 0.25, SHIFT_LIMIT = 30;
+const timers = {};
+function stepper(folder, c, field, label) {
+  const ov = c.overrides || {};
+  let value = +(ov[field] || 0);
+  const num = el("button", { class: "stepval", title: "Click to set back to 0" }, "");
+  const show = () => { num.textContent = value === 0 ? "0" : (value > 0 ? "+" : "−") + Math.abs(value).toFixed(2).replace(/0$/, ""); num.classList.toggle("on", value !== 0); };
+  const send = () => {
+    clearTimeout(timers[c.clip + field]);
+    timers[c.clip + field] = setTimeout(async () => {
+      try {
+        const r = await api("/api/review/override", { folder, clip: c.clip, changes: { [field]: value === 0 ? null : value } });
+        REVIEW.data.pending = Array.from({ length: r.pending }, (_, i) => i);
+        renderReviewBar();
+      } catch (e) { alert(e.message); }
+    }, 400);
+  };
+  const move = (d) => () => { value = Math.max(-SHIFT_LIMIT, Math.min(SHIFT_LIMIT, Math.round((value + d) * 100) / 100)); show(); send(); };
+  num.onclick = () => { value = 0; show(); send(); };
+  show();
+  return el("div", { class: "stepper" }, el("span", { class: "meta" }, label),
+    el("button", { class: "small", title: `${label} ${STEP} s earlier`, onclick: move(-STEP) }, "−"), num,
+    el("button", { class: "small", title: `${label} ${STEP} s later`, onclick: move(STEP) }, "+"), el("span", { class: "meta" }, "s"));
+}
+
 function clipRow(folder, c) {
   const ov = c.overrides || {}, removed = !!ov.skip;
   const prop = REVIEW.proposal[c.clip];
@@ -143,8 +177,7 @@ function clipRow(folder, c) {
   ];
   const controls = removed
     ? [quick("Restore this clip", { skip: null })]
-    : [quick("End +2 s", { end_pad: { add: 2 } }), quick("End −2 s", { end_pad: { add: -2 } }),
-       quick("Start 1 s earlier", { start_pad: { add: -1 } }), quick("Start 1 s later", { start_pad: { add: 1 } }),
+    : [stepper(folder, c, "start_pad", "Start"), stepper(folder, c, "end_pad", "End"),
        Object.keys(ov).length ? quick("Undo my changes", { skip: null, stage: null, beep: null, start: null, end: null, start_pad: null, end_pad: null, look_down: null }) : "",
        el("button", { class: "small danger", title: "Remove this clip from the match video", onclick: () => { if (confirm("Remove this clip from the match video?")) change(folder, c.clip, { skip: true }); } }, "🗑 Remove")];
   const proposal = !prop ? "" : prop.busy ? el("div", { class: "meta" }, "Asking Claude…")
@@ -172,7 +205,10 @@ function otherRow(folder, c) {
 
 function renderReviewBar() {
   const btn = document.querySelector("#review .reviewbar .primary");
-  if (btn && STATE) btn.disabled = STATE.progress.running || !(REVIEW.data && REVIEW.data.pending.length);
+  if (!btn || !STATE || !REVIEW.data) return;
+  const n = REVIEW.data.pending.length;
+  btn.textContent = n ? `Apply ${n} change${n > 1 ? "s" : ""}` : "No changes yet";
+  btn.disabled = STATE.progress.running || !n;
 }
 
 function renderReview() {
@@ -185,8 +221,14 @@ function renderReview() {
     closeReview();
   } }, n ? `Apply ${n} change${n > 1 ? "s" : ""}` : "No changes yet");
   if (!n || running) apply.disabled = true; else apply.removeAttribute("disabled");
-  box.append(el("div", { class: "reviewbar" }, el("button", { onclick: closeReview }, "← Back"), el("b", {}, "Review: " + d.title), el("div", { class: "spacer" }), apply));
-  box.append(el("p", { class: "hint" }, "Play a clip, then fix it. Changes wait until you press Apply. Apply renders only the clips that changed, then builds the match video again."));
+  const fin = el("button", { title: "Make the vertical videos and the match videos", onclick: async () => {
+    if (n && !confirm("You have changes that are not applied. Finalize now anyway? Press Apply first to include them.")) return;
+    try { await api(`/api/match/${d.match}/finalize`, {}); } catch (e) { alert(e.message); return; }
+    closeReview();
+  } }, "Finalize");
+  if (running || d.state === "done") fin.disabled = true;
+  box.append(el("div", { class: "reviewbar" }, el("button", { onclick: closeReview }, "← Back"), el("b", {}, "Review: " + d.title), el("div", { class: "spacer" }), apply, fin));
+  box.append(el("p", { class: "hint" }, "Play a clip, then fix it. Changes wait until you press Apply. Apply renders only the clips that changed. When the clips look right, press Finalize: it makes the vertical videos and the match videos."));
   for (const f of d.folders) {
     if (d.folders.length > 1) box.append(el("h2", {}, f.name));
     f.used.forEach(c => box.append(clipRow(f.name, c)));
@@ -212,6 +254,10 @@ function card(m) {
     act.push(el("button", { class: "small", title: "Remove the captured PractiScore data and start this match again", onclick: forget(m.id) }, "Start over"));
   } else if (m.state === "skipped") {
     act.push(el("button", { class: "small", onclick: post(`/api/match/${m.id}/unskip`) }, "Undo skip"));
+  } else if (m.state === "review") {
+    act.push(el("button", { class: "primary", onclick: () => openReview(m.id) }, "Review clips"));
+    act.push(el("button", { title: "Make the vertical videos and the match videos", onclick: post(`/api/match/${m.id}/finalize`) }, "Finalize"));
+    act.push(el("button", { class: "small", title: "Remove the captured PractiScore data and start this match again", onclick: forget(m.id) }, "Start over"));
   } else if (m.state === "done" || m.state === "error") {
     act.push(el("button", { class: "primary", onclick: () => openReview(m.id) }, "Review clips"));
     act.push(el("button", { class: "small", onclick: post(`/api/match/${m.id}/reprocess`) }, "Process again"));
@@ -234,7 +280,7 @@ function render() {
   const todo = document.getElementById("todo"), handled = document.getElementById("handled");
   todo.replaceChildren(); handled.replaceChildren();
   const ms = STATE.matches;
-  const open = ms.filter(m => ["needs_data", "ready", "skipped", "processing"].includes(m.state));
+  const open = ms.filter(m => ["needs_data", "ready", "review", "skipped", "processing"].includes(m.state));
   const done = ms.filter(m => ["done", "error"].includes(m.state));
   open.forEach(m => todo.append(card(m)));
   done.forEach(m => handled.append(card(m)));
@@ -249,9 +295,9 @@ function render() {
     ? `Processing match ${p.match_no} of ${p.matches_total}: ${p.current || "starting"}`
     : "Idle";
   const phases = {
-    check: `Step 1 of 3: checking clips for a start beep. ${p.step_done} of ${p.step_total} checked.`,
-    render: `Step 2 of 3: making stage videos. ${p.step_done} of ${p.step_total} finished.`,
-    build: "Step 3 of 3: building the match video.",
+    check: `Step 1 of ${p.steps}: checking clips for a start beep. ${p.step_done} of ${p.step_total} checked.`,
+    render: `Step 2 of ${p.steps}: making ${p.mode === "first" ? "the horizontal" : "the vertical"} stage videos. ${p.step_done} of ${p.step_total} finished.`,
+    build: "Step 3 of 3: building the match videos (horizontal and vertical).",
   };
   document.getElementById("progressStep").textContent = p.running ? (phases[p.phase] || "Starting…") : "";
   const log = document.getElementById("log"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;

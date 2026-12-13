@@ -41,7 +41,7 @@ QUEUE_FILE = APP_DIR / "queue.json"
 TOKEN_FILE = APP_DIR / "token"
 PYTHON = sys.executable
 LOCK = threading.RLock()
-PROGRESS = {"running": False, "lines": [], "current": "", "match_no": 0, "matches_total": 0, "phase": "", "step_done": 0, "step_total": 0}
+PROGRESS = {"running": False, "lines": [], "current": "", "match_no": 0, "matches_total": 0, "phase": "", "step_done": 0, "step_total": 0, "mode": "", "steps": 3}
 CAPTURE = {"text": "", "kind": "info", "at": 0, "pending": "", "problems": [], "detail": None}   # last message from the extension
 
 
@@ -94,7 +94,7 @@ def sync_matches(q):
         changed = True
     # a match is only ready while its data files exist (you may have deleted them)
     for m in q["matches"]:
-        if m["state"] in ("ready", "done", "error") and not all(has_data(f) for f in m["folders"]):
+        if m["state"] in ("ready", "review", "done", "error") and not all(has_data(f) for f in m["folders"]):
             m["state"], m["message"], changed = "needs_data", "The match data is gone. Capture it again.", True
     # forget folders that no longer exist
     for m in q["matches"]:
@@ -362,8 +362,13 @@ def run_cmd(cmd, clip_count=0):
 
 
 def process_all(force=False):
+    """Process every match that has a mode in m["process"].
+
+    "first": the first pass. Make the horizontal stage videos only. The match then waits for your review.
+    "final": make the vertical stage videos and the match videos (horizontal and vertical).
+    """
     q = load_queue()
-    todo = [m["id"] for m in q["matches"] if m["state"] in ("ready", "done", "error") and m.get("process")]
+    todo = [m["id"] for m in q["matches"] if m["state"] in ("ready", "review", "done", "error") and m.get("process") in ("first", "final")]
     with LOCK:
         PROGRESS.update(running=True, current="", match_no=0, matches_total=len(todo), phase="", step_done=0, step_total=0)
     try:
@@ -371,22 +376,26 @@ def process_all(force=False):
             PROGRESS["match_no"] += 1
             q = load_queue()
             m = find_match(q, mid)
-            m["state"], m["message"] = "processing", ""
-            m["process"] = False
+            mode = m["process"]
+            first = mode == "first"
+            m["state"], m["message"], m["process"] = "processing", "", False
+            m.pop("mode", None)
             save_queue(q)
-            PROGRESS["current"] = m["title"]
-            log(f"=== {m['title']}")
+            PROGRESS.update(current=m["title"], mode=mode, steps=2 if first else 3)
+            log(f"=== {m['title']} ({'first pass: horizontal videos' if first else 'final: vertical videos and match videos'})")
             ok = True
             outs = []
             for f in m["folders"]:
                 out = EDITED / f
                 log(f"Stage videos for {f}")
                 PROGRESS.update(phase="", step_done=0, step_total=0)
-                cmd = [str(SCRIPTS / "cut_reframe.py"), str(folder_path(q, f)), "--out", str(out)] + (["--force"] if force else [])
+                cmd = [str(SCRIPTS / "cut_reframe.py"), str(folder_path(q, f)), "--out", str(out)]
+                cmd += ["--orientation", "horizontal"] if first else []
+                cmd += ["--force"] if force else []
                 if run_cmd(cmd, count_clips(folder_path(q, f))) != 0:
                     ok = False
                 outs.append(str(out))
-            if ok:
+            if ok and not first:
                 log("Building the match video")
                 PROGRESS.update(phase="build", step_done=0, step_total=0)
                 cmd = [str(SCRIPTS / "build_match.py")] + outs
@@ -396,12 +405,18 @@ def process_all(force=False):
                     ok = False
             q = load_queue()
             m = find_match(q, mid)
-            m["state"], m["message"] = ("done", "Finished " + time.strftime("%Y-%m-%d %H:%M")) if ok else ("error", "See the log")
+            when = time.strftime("%Y-%m-%d %H:%M")
+            if not ok:
+                m["state"], m["message"] = "error", "See the log"
+            elif first:
+                m["state"], m["message"], m["finalized"] = "review", f"Horizontal videos ready {when}. Review them, then press Finalize.", False
+            else:
+                m["state"], m["message"], m["finalized"] = "done", f"Finished {when}", True
             save_queue(q)
-            notify("Match video", f"{m['title']}: {'done' if ok else 'failed'}")
+            notify("Match video", f"{m['title']}: {'ready to review' if ok and first else 'done' if ok else 'failed'}")
     finally:
         with LOCK:
-            PROGRESS.update(running=False, current="", phase="", step_done=0, step_total=0)
+            PROGRESS.update(running=False, current="", phase="", step_done=0, step_total=0, mode="")
         log("All done")
 
 
@@ -568,16 +583,17 @@ class Handler(BaseHTTPRequestHandler):
             pend = m.setdefault("pending", [])
             if key not in pend:
                 pend.append(key)
-            return {"ok": True, "overrides": cur, "text": review.describe(cur)}
+            return {"ok": True, "overrides": cur, "text": review.describe(cur), "pending": len(pend)}
         if path == "/api/review/apply":
             m = find_match(q, body["match"])
             if PROGRESS["running"]:
                 raise ValueError("Processing is already running")
-            if m["state"] not in ("done", "error", "ready") or not all(has_data(f) for f in m["folders"]):
+            if m["state"] not in ("review", "done", "error", "ready") or not all(has_data(f) for f in m["folders"]):
                 raise ValueError("This match cannot be processed now")
             for other in q["matches"]:
                 other["process"] = False
-            m["state"], m["process"], m["pending"] = "ready", True, []
+            # Before Finalize only the horizontal videos change. After it, both orientations and the match videos.
+            m["state"], m["process"], m["pending"] = "ready", ("final" if m.get("finalized", m["state"] == "done") else "first"), []
             save_queue(q)
             threading.Thread(target=process_all, args=(False,), daemon=True).start()
             return {"ok": True}
@@ -635,6 +651,18 @@ class Handler(BaseHTTPRequestHandler):
                 if not all(has_data(f) for f in m["folders"]):
                     raise ValueError("This match has no data yet")
                 m["state"] = "ready"
+                m["mode"] = "final" if m.get("finalized", m["state"] == "done") else "first"
+            elif act == "finalize":
+                if m["state"] not in ("review", "done", "error") or not all(has_data(f) for f in m["folders"]):
+                    raise ValueError("This match cannot be finalized now")
+                if PROGRESS["running"]:
+                    raise ValueError("Processing is already running")
+                m["state"], m["pending"] = "ready", []
+                for other in q["matches"]:
+                    other["process"] = False
+                m["process"] = "final"
+                save_queue(q)
+                threading.Thread(target=process_all, args=(False,), daemon=True).start()
             elif act == "split":
                 folder = body["folder"]
                 m["folders"].remove(folder)
@@ -678,7 +706,7 @@ class Handler(BaseHTTPRequestHandler):
             if not ready:
                 raise ValueError("No match is ready. Capture the data for at least one match first.")
             for m in ready:
-                m["process"] = True
+                m["process"] = m.get("mode") or "first"
             save_queue(q)
             threading.Thread(target=process_all, args=(bool(body.get("force")),), daemon=True).start()
             return {"ok": True}

@@ -1,6 +1,6 @@
 """The review editor: list the clips of a folder, change their overrides, suggest a fix with Claude.
 
-All changes go to edited/<folder>/overrides.json. The pipeline reads that file on the next run and
+All changes go to edited/<folder>/match_data/overrides.json. The pipeline reads that file on the next run and
 renders again only the clips whose cut changed.
 """
 import json
@@ -57,7 +57,7 @@ def clean_changes(changes):
 
 
 def overrides_path(edited, folder):
-    return Path(edited) / folder / "overrides.json"
+    return pipeline.meta_dir(Path(edited) / folder) / "overrides.json"
 
 
 def read_overrides(edited, folder):
@@ -109,7 +109,7 @@ def describe(ov):
 def list_clips(edited, folder):
     """Return the clips of a folder: used ones first (by stage label), then the others."""
     out_dir = Path(edited) / folder
-    state = pipeline.read_json(out_dir / "state.json", {})
+    state = pipeline.read_json(pipeline.meta_dir(out_dir) / "state.json", {})
     overrides = read_overrides(edited, folder)
     used, other = [], []
     for name, c in sorted(state.get("clips", {}).items()):
@@ -175,11 +175,11 @@ def thumb_path(app_dir, edited, folder, name):
         return None
     d = Path(app_dir) / "thumbs"
     d.mkdir(parents=True, exist_ok=True)
-    key = re.sub(r"[^\w.-]+", "_", f"{folder}_{name}")
+    key = re.sub(r"[^\w.-]+", "_", f"{folder}_{name}_w960")
     dst = d / f"{key}_{int(src.stat().st_mtime)}.jpg"
     if not dst.exists():
         for old in d.glob(f"{key}_*.jpg"):
             old.unlink()
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "2", "-i", str(src), "-frames:v", "1", "-vf", "scale=480:-1", str(dst)],
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "2", "-i", str(src), "-frames:v", "1", "-vf", "scale=960:-1", str(dst)],
                        check=False)
     return dst if dst.exists() else None

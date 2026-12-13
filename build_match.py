@@ -64,7 +64,7 @@ def stage_list(day_dirs, orient):
     """Return [(recorded, stage, file)] in the order shot, one clip per stage (the later clip wins)."""
     rows = []
     for d in day_dirs:
-        state = pipeline.read_json(Path(d) / "state.json", {})
+        state = pipeline.read_json(pipeline.meta_dir(d) / "state.json", {})
         for name, c in state.get("clips", {}).items():
             a = c.get("analysis", {})
             f = Path(d) / f"{c.get('label', '')} - {orient}.mp4"
@@ -80,7 +80,7 @@ def stage_list(day_dirs, orient):
 def dates_of(day_dirs):
     ds = []
     for d in day_dirs:
-        state = pipeline.read_json(Path(d) / "state.json", {})
+        state = pipeline.read_json(pipeline.meta_dir(d) / "state.json", {})
         for c in state.get("clips", {}).values():
             if c.get("analysis", {}).get("status", "").startswith("ok"):
                 r = c["recorded"]

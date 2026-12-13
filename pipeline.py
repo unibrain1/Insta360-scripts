@@ -3,10 +3,11 @@
 An input folder holds raw clips (PRO_VID_*.mp4). Nothing in it is changed.
 The output folder (edited/<name>) gets:
   Stage N - horizontal.mp4 / Stage N - vertical.mp4   the stage videos
-  state.json                                         what was found and rendered for each clip
-  overrides.json                                     your changes: skip, stage, beep, start, end, look_down
-  cut_log.csv                                        the same as state.json, as a table
-  match_data/                                        match_def.json, match_scores.json, results.json
+  match_data/                                        everything else:
+    match_def.json, match_scores.json, results.json    the PractiScore data
+    state.json                                       what was found and rendered for each clip
+    overrides.json                                   your changes: skip, stage, beep, start, end, look_down
+    cut_log.csv                                      the same as state.json, as a table
 
 All settings are in config.json (see settings.py).
 """
@@ -510,7 +511,8 @@ def run_folder(input_dir, out_dir, match_data=None, orientations=ORIENTATIONS, p
     stages = load_stages(files[1], shooter)
     info = load_info(files[0], match_data / "results.json")
 
-    state_path, ov_path = out_dir / "state.json", out_dir / "overrides.json"
+    meta = meta_dir(out_dir)
+    state_path, ov_path = meta / "state.json", meta / "overrides.json"
     state = read_json(state_path, {"version": 1, "clips": {}, "end_cache": {}})
     overrides = read_json(ov_path, {})
     clips = state.setdefault("clips", {})
@@ -561,23 +563,27 @@ def run_folder(input_dir, out_dir, match_data=None, orientations=ORIENTATIONS, p
             look_down = float(ov.get("look_down", CFG["framing"]["look_down_deg"]))
             key = sha([cfg_key, a["start"], a["end"], a["beep"], a["rec"], c["fp"], look_down,
                        info["results"].get("stages", {}).get(str(a["stage"])), info["results"].get("division_name"),
-                       info["stage_names"].get(a["stage"]), list(orientations)])
+                       info["stage_names"].get(a["stage"])])
             outs = {o: out_dir / f"{c['label']} - {o}.mp4" for o in orientations}
-            if not force and c.get("render_key") == key and all(f.exists() for f in outs.values()):
+            keys = c.setdefault("render_keys", {})
+            c.pop("render_key", None)   # the old single key (both orientations)
+            # Each orientation has its own key, so a later run can add the other one and keep this one.
+            todo = [o for o in orientations if force or keys.get(o) != key or not outs[o].exists()]
+            if not todo:
                 progress(f"{p.name}: {c['label']} is up to date")
-                c["outputs"] = {o: f.name for o, f in outs.items()}
+                c["outputs"] = {**c.get("outputs", {}), **{o: f.name for o, f in outs.items()}}
                 continue
             progress(f"Rendering {p.name} as {c['label']}")
             rec = dict(a["rec"])
             try:
                 with tempfile.TemporaryDirectory() as tmp:
                     base = make_project(p, tmp)
-                    for o in orientations:
+                    for o in todo:
                         g = CFG["video"][o]
                         render_orientation(base, tmp, outs[o], a["start"], a["end"], a["beep"], rec, o,
                                            stage_card_for(info, rec, g["width"], g["height"]), look_down)
-                c["render_key"] = key
-                c["outputs"] = {o: f.name for o, f in outs.items()}
+                        keys[o] = key
+                c["outputs"] = {**c.get("outputs", {}), **{o: f.name for o, f in outs.items()}}
                 progress(f"  done: {c['label']}")
             except Exception as e:
                 c["analysis"]["status"] = f"error: {e}"
@@ -585,7 +591,7 @@ def run_folder(input_dir, out_dir, match_data=None, orientations=ORIENTATIONS, p
             write_json(state_path, state)
 
     # drop outputs of labels that no longer exist (a clip was re-assigned or skipped)
-    wanted = {f"{c['label']} - {o}.mp4" for c in clips.values() if c.get("label") for o in orientations}
+    wanted = {f"{c['label']} - {o}.mp4" for c in clips.values() if c.get("label") for o in ORIENTATIONS}
     if not dry_run:
         for f in out_dir.glob("Stage * - *.mp4"):
             if f.name not in wanted:
@@ -595,9 +601,23 @@ def run_folder(input_dir, out_dir, match_data=None, orientations=ORIENTATIONS, p
     return clips
 
 
+META_FILES = ("state.json", "overrides.json", "cut_log.csv")
+
+
+def meta_dir(out_dir):
+    """The folder for the data files of an output folder: out_dir/match_data. Move old files there."""
+    d = Path(out_dir) / "match_data"
+    for name in META_FILES:
+        old = Path(out_dir) / name
+        if old.is_file() and not (d / name).exists():
+            d.mkdir(parents=True, exist_ok=True)
+            old.rename(d / name)
+    return d
+
+
 def write_log(out_dir, clips):
     fields = ["clip", "label", "status", "warning", "stage", "beep", "start", "end", "gap_s", "audio", "shots", "note"]
-    with open(Path(out_dir) / "cut_log.csv", "w", newline="") as fh:
+    with open(meta_dir(out_dir) / "cut_log.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fields)
         w.writeheader()
         for name, c in sorted(clips.items()):
