@@ -350,11 +350,13 @@ def write_json(path, obj):
 
 
 # ---------------------------------------------------------------- analysis
-def estimate_clock_offset(paths, stages, max_hours=3):
-    """Find a whole-hour error of the camera clock. Return the hours to add to the clip times.
+def estimate_clock_offset(paths, stages, max_hours=6, step_s=30, tol_s=120):
+    """Find the error of the camera clock. Return the seconds to add to the clip times.
 
-    A clip lies in the right place when a score of yours was saved while it ran. Try each whole
-    hour and keep the one that places the most clips. Hour 0 wins ties.
+    A clip lies in the right place when a score of yours was saved while it ran (give or take tol_s).
+    Try every shift from -max_hours to +max_hours. Keep the shift that places the most clips.
+    The error can be a whole number of hours and some minutes, so the shift is not rounded to hours.
+    A shift of 0 wins when it is as good as the best one. Of several equal shifts, the one nearest to 0 wins.
     """
     spans = []
     for p in paths:
@@ -362,16 +364,34 @@ def estimate_clock_offset(paths, stages, max_hours=3):
             spans.append((clip_start_utc(p), probe_duration(p)))
         except (OSError, ValueError, subprocess.CalledProcessError):
             continue
+    if not spans or not stages:
+        return 0.0
+    stamps = sorted(s["at"] for s in stages)
 
-    def fits(k):
+    def fits(shift):
         n = 0
         for start, length in spans:
-            lo = start + dt.timedelta(hours=k, seconds=-60)
-            hi = start + dt.timedelta(hours=k, seconds=length + 60)
-            n += any(lo <= s["at"] <= hi for s in stages)
+            lo = start + dt.timedelta(seconds=shift - tol_s)
+            hi = start + dt.timedelta(seconds=shift + length + tol_s)
+            n += any(lo <= t <= hi for t in stamps)
         return n
-    best = max(range(-max_hours, max_hours + 1), key=lambda k: (fits(k), -abs(k)))
-    return best if fits(best) > fits(0) else 0
+
+    shifts = list(range(-max_hours * 3600, max_hours * 3600 + 1, step_s))
+    counts = {k: fits(k) for k in shifts}
+    best = max(counts.values())
+    if counts[0] == best:
+        return 0.0
+    plateaus, cur = [], []                      # runs of neighbouring shifts that place the best number of clips
+    for k in shifts:
+        if counts[k] == best:
+            cur.append(k)
+        elif cur:
+            plateaus.append(cur)
+            cur = []
+    if cur:
+        plateaus.append(cur)
+    middle = min(plateaus, key=lambda pl: abs((pl[0] + pl[-1]) / 2))
+    return float(round((middle[0] + middle[-1]) / 2 / 10) * 10)
 
 
 def analyze_clip(model_getter, src, stages, ov, cache, offset_s=0.0):
@@ -579,19 +599,23 @@ def run_folder(input_dir, out_dir, match_data=None, orientations=ORIENTATIONS, p
             model_holder["m"] = whisper.load_model(CFG["matching"]["whisper_model"])
         return model_holder["m"]
 
-    offset_h = overrides.get("_folder", {}).get("clock_offset_hours", CFG["matching"].get("clock_offset_hours"))
-    if offset_h is None:
-        offset_h = estimate_clock_offset(paths, stages)
-        if offset_h:
-            progress(f"The camera clock is {abs(offset_h)} hour(s) {'behind' if offset_h > 0 else 'ahead'}. Clip times are corrected.")
-    state["clock_offset_h"] = offset_h
+    fixed_h = overrides.get("_folder", {}).get("clock_offset_hours", CFG["matching"].get("clock_offset_hours"))
+    if fixed_h is None:
+        offset_s = estimate_clock_offset(paths, stages)
+        if offset_s:
+            m_, sec = divmod(abs(int(offset_s)) // 60, 60)
+            progress(f"The camera clock is {m_}h {sec:02d}min {'behind' if offset_s > 0 else 'ahead'}. Clip times are corrected.")
+    else:
+        offset_s = float(fixed_h) * 3600.0
+    state["clock_offset_s"] = offset_s
+    state.pop("clock_offset_h", None)
 
     for p in paths:  # pass 1: analysis
         c = clips.setdefault(p.name, {})
         c.update(src=str(p), recorded=re.search(r"\d{8}_\d{6}", p.name).group(0), fp=fingerprint(p))
         progress(f"Analyzing {p.name}")
         try:
-            c["analysis"] = analyze_clip(model_getter, p, stages, overrides.get(p.name, {}), cache, offset_h * 3600.0)
+            c["analysis"] = analyze_clip(model_getter, p, stages, overrides.get(p.name, {}), cache, offset_s)
         except Exception as e:  # keep going with the other clips
             c["analysis"] = {"status": f"error: {e}"}
         progress(f"  {p.name}: {c['analysis'].get('status')}")

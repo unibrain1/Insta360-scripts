@@ -34,6 +34,9 @@ const forget = (id) => async () => {
   refresh();
 };
 
+// 1,2,3,5 -> "1-3, 5"
+const ranges = (nums) => { const out = []; for (let i = 0; i < nums.length; i++) { let j = i; while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++; out.push(j > i ? `${nums[i]}-${nums[j]}` : `${nums[i]}`); i = j; } return out.join(", "); };
+
 const shortName = (n) => n.replace(/\s+Presented by.*$/i, "").replace(/\s*\|.*$/, "");
 const prettyDate = (iso) => { const d = new Date(iso + "T12:00:00"); return isNaN(d) ? iso : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
 const ordinal = (n) => { const v = n % 100, s = ["th", "st", "nd", "rd"]; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
@@ -259,6 +262,7 @@ function card(m) {
   } else if (m.state === "review") {
     act.push(el("button", { class: "primary", onclick: () => openReview(m.id) }, "Review clips"));
     act.push(el("button", { title: "Make the vertical videos and the match videos", onclick: post(`/api/match/${m.id}/finalize`) }, "Finalize"));
+    act.push(el("button", { class: "small", title: "Check the clips again and render only what changed", onclick: post(`/api/match/${m.id}/reprocess`) }, "Process again"));
     act.push(el("button", { class: "small", title: "Remove the captured PractiScore data and start this match again", onclick: forget(m.id) }, "Start over"));
   } else if (m.state === "done" || m.state === "error") {
     act.push(el("button", { class: "primary", onclick: () => openReview(m.id) }, "Review clips"));
@@ -266,12 +270,14 @@ function card(m) {
     act.push(el("button", { class: "small", title: "Remove the captured PractiScore data and start this match again", onclick: forget(m.id) }, "Start over"));
   }
   const folders = el("ul", { class: "folders" }, m.folders.map(f => el("li", {},
-    f.name, el("span", { class: "meta" }, `${f.clips} clips${f.has_data ? " · data saved" : ""}${f.adhoc ? " · added by hand" : ""}`),
+    f.name, el("span", { class: "meta" }, `${f.clips} clips${f.stage_videos !== undefined ? ` · ${f.stage_videos} stage video${f.stage_videos === 1 ? "" : "s"}` : ""}${f.has_data ? " · data saved" : ""}${f.adhoc ? " · added by hand" : ""}`),
     (m.folders.length > 1 && m.state !== "processing") ? el("button", { class: "small", onclick: post(`/api/match/${m.id}/split`, { folder: f.name }) }, "Split off") : "")));
   return el("div", { class: "card" + (STATE.active === m.id && m.state === "needs_data" ? " active" : "") },
     el("div", { class: "main" },
       el("div", {}, el("span", { class: "title" }, m.title), " ", el("span", { class: `chip ${m.state}` }, LABEL[m.state] || m.state)),
       m.url ? el("div", { class: "meta" }, m.url) : "",
+      m.stages ? el("div", { class: m.stages.found < m.stages.total ? "warn" : "ok" },
+        `Stage videos: ${m.stages.found} of ${m.stages.total} stages`, m.stages.missing.length ? ` · none for ${ranges(m.stages.missing)}` : "") : "",
       m.suggest ? el("div", { class: "meta" }, "PractiScore: " + shortName(m.suggest.name) + " · " + prettyDate(m.suggest.date)) : "",
       m.message ? el("div", { class: "meta" }, m.message) : "",
       folders),

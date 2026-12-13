@@ -29,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 import grouping  # noqa: E402
+import pipeline  # noqa: E402
 import review  # noqa: E402
 import settings  # noqa: E402
 
@@ -122,13 +123,51 @@ def has_data(folder):
     return bool(list(d.glob("*_match_def.json")) and list(d.glob("*_match_scores.json")) and (d / "results.json").exists())
 
 
+_STATE_CACHE = {}   # state.json path -> (mtime, stages found)
+
+
+def stages_found(folder):
+    """Stage numbers that have a stage video in a folder (read from its state.json)."""
+    p = pipeline.meta_dir(EDITED / folder) / "state.json"
+    try:
+        mt = p.stat().st_mtime
+    except OSError:
+        return []
+    if _STATE_CACHE.get(str(p), (0, 0))[0] != mt:
+        st = pipeline.read_json(p, {})
+        found = sorted({c["analysis"]["stage"] for c in st.get("clips", {}).values()
+                        if c.get("analysis", {}).get("status", "").startswith("ok") and c["analysis"].get("stage") is not None})
+        _STATE_CACHE[str(p)] = (mt, found)
+    return _STATE_CACHE[str(p)][1]
+
+
+def stage_summary(m):
+    """For the card: how many of your stages have a video, and which do not."""
+    found, per = set(), {}
+    for f in m["folders"]:
+        s = stages_found(f)
+        per[f] = len(s)
+        found |= set(s)
+    total = set()
+    for f in m["folders"]:
+        res = pipeline.read_json(match_data_dir(f) / "results.json", {})
+        total |= {int(k) for k in (res.get("stages") or {})}
+    return {"found": len(found & total) if total else len(found), "total": len(total),
+            "missing": sorted(total - found), "per_folder": per}
+
+
 def public_state(q):
     out = []
     for m in q["matches"]:
         folders = [{"name": f, "clips": count_clips(folder_path(q, f)), "has_data": has_data(f),
                     "adhoc": any(a["name"] == f for a in q["adhoc"])} for f in m["folders"]]
+        summ = stage_summary(m) if m["state"] in ("review", "done", "error") else None
+        if summ:
+            for f in folders:
+                f["stage_videos"] = summ["per_folder"].get(f["name"], 0)
         out.append({**m, "folders": folders, "combined": len(m["folders"]) > 1,
-                    "suggest": suggest_for(q, m) if m["state"] == "needs_data" else None})
+                    "suggest": suggest_for(q, m) if m["state"] == "needs_data" else None,
+                    "stages": {k: v for k, v in summ.items() if k != "per_folder"} if summ else None})
     return {"matches": out, "progress": PROGRESS, "shooter": CFG["shooter"], "active": q.get("active", ""), "capture": CAPTURE}
 
 
@@ -649,6 +688,8 @@ class Handler(BaseHTTPRequestHandler):
                 if q.get("active") == m["id"]:
                     q["active"] = ""
             elif act == "reprocess":
+                if PROGRESS["running"]:
+                    raise ValueError("Processing is already running")
                 if not all(has_data(f) for f in m["folders"]):
                     raise ValueError("This match has no data yet")
                 m["state"] = "ready"
