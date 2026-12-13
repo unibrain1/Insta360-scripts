@@ -27,6 +27,12 @@ const capture = (id, fromTab = false) => async () => {
   refresh();
 };
 
+const forget = (id) => async () => {
+  if (!confirm("Remove the captured PractiScore data for this match? Your clips and finished videos stay.")) return;
+  try { await api(`/api/match/${id}/forget`, {}); } catch (e) { alert(e.message); }
+  refresh();
+};
+
 const shortName = (n) => n.replace(/\s+Presented by.*$/i, "").replace(/\s*\|.*$/, "");
 const prettyDate = (iso) => { const d = new Date(iso + "T12:00:00"); return isNaN(d) ? iso : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); };
 const ordinal = (n) => { const v = n % 100, s = ["th", "st", "nd", "rd"]; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
