@@ -421,6 +421,27 @@ def analyze_clip(model_getter, src, stages, ov, cache, offset_s=0.0):
             end, a["text"] = cache[key]["end"], cache[key]["text"]
             a["end_words"] = cache[key].get("words")
             tail = ""
+            moved = None
+            if not forced and end is not None and len(beeps) > 1:
+                # The RO calls "If you are finished" a few seconds after your last shot. If that call is
+                # far later than this beep plus your time, another beep of the clip is the real start.
+                call, delay = end + t["stop_before_end_call_s"], t["max_end_call_delay_s"]
+                if call - (beep + rec["time"]) > delay:
+                    fits = [b for b in beeps if abs(b - beep) > 0.5 and 0 <= call - (b + rec["time"]) <= delay]
+                    if fits:
+                        moved = min(fits, key=lambda b: call - (b + rec["time"]))
+            if moved is not None:
+                old = beep
+                beep = moved
+                a["beep"] = round(beep, 2)
+                a["gap_s"] = round((rec["at"] - (clip_start_utc(src) + dt.timedelta(seconds=offset_s + beep + rec["time"])))
+                                   .total_seconds())
+                a["note"] += f"; beep moved from {old:.1f} to {beep:.1f}: the end call fits better"
+                if ov.get("start") is None:
+                    start = max(0.0, beep - t["keep_before_beep_s"])
+                    a["start"] = round(start, 2)
+                last_shot = beep + (max(rec["shots"]) if rec["shots"] else rec["time"])
+                tail = " (beep changed: end call fits better)"
             reason = f"end call heard at {end + t['stop_before_end_call_s']:.1f} s" if end is not None else ""
             if end is None:  # no end call is fine: stop a little after the last shot
                 end = min(length, last_shot + t["tail_without_end_call_s"])

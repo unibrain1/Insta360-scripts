@@ -20,7 +20,7 @@ DEFAULTS = {
         "end_call_prompt": "If you are finished, unload and show clear. Standby. Range is clear.",
     },
     "timing": {
-        "keep_before_beep_s": 1.0, "stop_before_end_call_s": 0.25, "tail_without_end_call_s": 3.0, "min_after_last_shot_s": 1.0,
+        "keep_before_beep_s": 1.0, "stop_before_end_call_s": 0.25, "tail_without_end_call_s": 3.0, "min_after_last_shot_s": 1.0, "max_end_call_delay_s": 10.0,
         "stage_card_s": 1.0, "title_card_s": 3.0, "closing_card_s": 3.0, "fade_s": 0.5,
     },
     "framing": {"look_down_deg": 6.0, "smoothness": 0.5, "horizon_lock_percent": 100, "intermediate_mbps": 60},
