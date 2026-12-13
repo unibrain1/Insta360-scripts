@@ -438,6 +438,9 @@ def analyze_clip(model_getter, src, stages, ov, cache, offset_s=0.0):
             end += float(ov["end_pad"])
             reason += f", {float(ov['end_pad']):+g} s by you"
         end = min(end, length)
+        if last_shot > length + 0.05:
+            # The camera stopped before the run ended. No setting can fix this.
+            a["warning"] = f"Footage ends {last_shot - length:.1f} s before your last shot"
         a["last_shot"] = round(last_shot, 2)
         a["end_reason"] = reason
         a["end"] = round(end, 2)
@@ -572,13 +575,13 @@ def run_folder(input_dir, out_dir, match_data=None, orientations=ORIENTATIONS, p
 
 
 def write_log(out_dir, clips):
-    fields = ["clip", "label", "status", "stage", "beep", "start", "end", "gap_s", "audio", "shots", "note"]
+    fields = ["clip", "label", "status", "warning", "stage", "beep", "start", "end", "gap_s", "audio", "shots", "note"]
     with open(Path(out_dir) / "cut_log.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fields)
         w.writeheader()
         for name, c in sorted(clips.items()):
             a = c.get("analysis", {})
-            w.writerow({"clip": name, "label": c.get("label", ""), "status": a.get("status", ""),
+            w.writerow({"clip": name, "label": c.get("label", ""), "status": a.get("status", ""), "warning": a.get("warning", ""),
                         "stage": a.get("stage", ""), "beep": a.get("beep", ""), "start": a.get("start", ""),
                         "end": a.get("end", ""), "gap_s": a.get("gap_s", ""), "audio": a.get("audio", ""),
                         "shots": a.get("shots", ""), "note": a.get("note", "")})

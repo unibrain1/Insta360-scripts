@@ -75,6 +75,130 @@ function banner() {
   b.append(...kids);
 }
 
+// ---------------------------------------------------------------- review editor
+const REVIEW = { open: false, match: "", data: null, proposal: {}, busy: false, lastState: "" };
+const mediaUrl = (kind, folder, file) => `/${kind}?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(file)}&t=${TOKEN}`;
+
+async function openReview(id) {
+  REVIEW.open = true; REVIEW.match = id; REVIEW.proposal = {};
+  await loadReview();
+  document.querySelectorAll(".listing, #banner").forEach(n => n.hidden = true);
+  document.getElementById("review").hidden = false;
+}
+function closeReview() {
+  REVIEW.open = false;
+  document.querySelectorAll(".listing, #banner").forEach(n => n.hidden = false);
+  document.getElementById("review").hidden = true;
+  refresh();
+}
+async function loadReview() {
+  try { REVIEW.data = await api(`/api/review?match=${REVIEW.match}`); REVIEW.lastState = REVIEW.data.state; } catch (e) { alert(e.message); }
+  renderReview();
+}
+async function change(folder, clip, changes) {
+  try { await api("/api/review/override", { folder, clip, changes }); } catch (e) { alert(e.message); }
+  delete REVIEW.proposal[clip];
+  await loadReview();
+}
+async function suggest(folder, clip, text) {
+  if (!text.trim()) return;
+  REVIEW.proposal[clip] = { busy: true }; renderReview();
+  try { const r = await api("/api/review/suggest", { folder, clip, text }); REVIEW.proposal[clip] = { ...r, text }; }
+  catch (e) { REVIEW.proposal[clip] = { error: e.message }; }
+  renderReview();
+}
+const secs = (n) => (n === null || n === undefined) ? "?" : `${(+n).toFixed(1)} s`;
+const changeText = (c) => {
+  const parts = [];
+  if (c.skip !== undefined) parts.push(c.skip ? "remove the clip" : "keep the clip");
+  if (c.stage !== undefined) parts.push(`stage ${c.stage}`);
+  if (c.beep !== undefined) parts.push(`beep at ${c.beep} s`);
+  if (c.start !== undefined) parts.push(`start at ${c.start} s`);
+  if (c.end !== undefined) parts.push(`end at ${c.end} s`);
+  if (c.start_pad !== undefined) parts.push(`start ${Math.abs(c.start_pad)} s ${c.start_pad > 0 ? "later" : "earlier"}`);
+  if (c.end_pad !== undefined) parts.push(`end ${Math.abs(c.end_pad)} s ${c.end_pad > 0 ? "later" : "earlier"}`);
+  if (c.look_down !== undefined) parts.push(`look down ${c.look_down} degrees`);
+  return parts.join(", ") || "no change";
+};
+
+function clipRow(folder, c) {
+  const ov = c.overrides || {}, removed = !!ov.skip;
+  const prop = REVIEW.proposal[c.clip];
+  const thumb = c.video && !removed
+    ? el("img", { class: "thumb", src: mediaUrl("thumb", folder, c.video), title: "Play", onclick: (ev) => {
+        const v = el("video", { class: "thumb", src: mediaUrl("media", folder, c.video), controls: "", autoplay: "" });
+        ev.target.replaceWith(v);
+      } })
+    : el("div", { class: "thumb empty" }, removed ? "Removed" : "No video yet");
+  const quick = (label, changes) => el("button", { class: "small", onclick: () => change(folder, c.clip, changes) }, label);
+  const input = el("input", { type: "text", class: "fix", placeholder: "Describe a fix, for example: the end is cut off early" });
+  const send = () => suggest(folder, c.clip, input.value);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+  const lines = [
+    el("div", {}, el("b", {}, c.label || "Clip"), " ", el("span", { class: "meta" }, c.clip.replace(/^PRO_VID_/, "").replace(/\.mp4$/, "")),
+      c.overrides_text ? el("span", { class: "chip ready" }, "changed: " + c.overrides_text) : ""),
+    el("div", { class: "meta" }, `Cut ${secs(c.start)} to ${secs(c.end)} of ${secs(c.clip_length)}. Your last shot: ${secs(c.last_shot)}.`),
+    c.end_reason ? el("div", { class: "meta" }, "End: " + c.end_reason) : "",
+    c.warning ? el("div", { class: "warn" }, "⚠ " + c.warning + ". The camera stopped early. A fix cannot add footage.") : "",
+  ];
+  const controls = removed
+    ? [quick("Restore this clip", { skip: null })]
+    : [quick("End +2 s", { end_pad: { add: 2 } }), quick("End −2 s", { end_pad: { add: -2 } }),
+       quick("Start 1 s earlier", { start_pad: { add: -1 } }), quick("Start 1 s later", { start_pad: { add: 1 } }),
+       Object.keys(ov).length ? quick("Undo my changes", { skip: null, stage: null, beep: null, start: null, end: null, start_pad: null, end_pad: null, look_down: null }) : "",
+       el("button", { class: "small danger", title: "Remove this clip from the match video", onclick: () => { if (confirm("Remove this clip from the match video?")) change(folder, c.clip, { skip: true }); } }, "🗑 Remove")];
+  const proposal = !prop ? "" : prop.busy ? el("div", { class: "meta" }, "Asking Claude…")
+    : prop.error ? el("div", { class: "warn" }, prop.error)
+    : el("div", { class: "proposal" }, el("div", {}, "Proposed: ", el("b", {}, changeText(prop.changes)), el("div", { class: "meta" }, prop.explanation)),
+        Object.keys(prop.changes).length ? el("button", { class: "primary small", onclick: () => change(folder, c.clip, prop.changes) }, "Use this") : "",
+        el("button", { class: "small", onclick: () => { delete REVIEW.proposal[c.clip]; renderReview(); } }, "Dismiss"));
+  return el("div", { class: "card clip" + (removed ? " removed" : "") }, thumb,
+    el("div", { class: "main" }, ...lines, el("div", { class: "controls" }, ...controls),
+      el("div", { class: "fixrow" }, input, el("button", { class: "small", onclick: send }, "Suggest")), proposal));
+}
+
+function otherRow(folder, c) {
+  const st = el("input", { type: "number", min: 1, max: 99, class: "num", placeholder: "Stage" });
+  const bp = el("input", { type: "number", min: 0, step: 0.1, class: "num", placeholder: "Beep (s)" });
+  return el("div", { class: "card clip other" },
+    el("div", { class: "main" }, el("div", {}, el("b", {}, c.clip.replace(/^PRO_VID_/, "").replace(/\.mp4$/, "")), " ", el("span", { class: "meta" }, secs(c.clip_length))),
+      el("div", { class: "meta" }, c.status || "not analyzed"),
+      el("div", { class: "fixrow" }, "Use it as a stage:", st, bp,
+        el("button", { class: "small", onclick: () => {
+          if (!st.value || !bp.value) { alert("Give the stage number and the time of the beep."); return; }
+          change(folder, c.clip, { stage: +st.value, beep: +bp.value });
+        } }, "Use"))));
+}
+
+function renderReviewBar() {
+  const btn = document.querySelector("#review .reviewbar .primary");
+  if (btn && STATE) btn.disabled = STATE.progress.running || !(REVIEW.data && REVIEW.data.pending.length);
+}
+
+function renderReview() {
+  const box = document.getElementById("review"), d = REVIEW.data;
+  box.replaceChildren();
+  if (!d) return;
+  const n = d.pending.length, running = STATE && STATE.progress.running;
+  const apply = el("button", { class: "primary", disabled: (!n || running) ? "" : null, onclick: async () => {
+    try { await api("/api/review/apply", { match: d.match }); } catch (e) { alert(e.message); return; }
+    closeReview();
+  } }, n ? `Apply ${n} change${n > 1 ? "s" : ""}` : "No changes yet");
+  if (!n || running) apply.disabled = true; else apply.removeAttribute("disabled");
+  box.append(el("div", { class: "reviewbar" }, el("button", { onclick: closeReview }, "← Back"), el("b", {}, "Review: " + d.title), el("div", { class: "spacer" }), apply));
+  box.append(el("p", { class: "hint" }, "Play a clip, then fix it. Changes wait until you press Apply. Apply renders only the clips that changed, then builds the match video again."));
+  for (const f of d.folders) {
+    if (d.folders.length > 1) box.append(el("h2", {}, f.name));
+    f.used.forEach(c => box.append(clipRow(f.name, c)));
+    if (!f.used.length) box.append(el("p", { class: "hint" }, "No stage videos in this folder."));
+    if (f.other.length) {
+      const det = el("details", {}, el("summary", {}, `Not used (${f.other.length}): no beep, or no matching stage`));
+      f.other.forEach(c => det.append(otherRow(f.name, c)));
+      box.append(det);
+    }
+  }
+}
+
 function card(m) {
   const act = [];
   const post = (p, b) => async () => { try { await api(p, b || {}); } catch (e) { alert(e.message); } refresh(); };
@@ -89,6 +213,7 @@ function card(m) {
   } else if (m.state === "skipped") {
     act.push(el("button", { class: "small", onclick: post(`/api/match/${m.id}/unskip`) }, "Undo skip"));
   } else if (m.state === "done" || m.state === "error") {
+    act.push(el("button", { class: "primary", onclick: () => openReview(m.id) }, "Review clips"));
     act.push(el("button", { class: "small", onclick: post(`/api/match/${m.id}/reprocess`) }, "Process again"));
     act.push(el("button", { class: "small", title: "Remove the captured PractiScore data and start this match again", onclick: forget(m.id) }, "Start over"));
   }
@@ -135,7 +260,13 @@ function render() {
 }
 
 async function refresh() {
-  try { STATE = await api("/api/state"); render(); } catch (e) { document.getElementById("progressTitle").textContent = "Cannot reach the app: " + e.message; }
+  try {
+    STATE = await api("/api/state"); render();
+    if (REVIEW.open) {
+      const m = STATE.matches.find(x => x.id === REVIEW.match);
+      if (m && m.state !== REVIEW.lastState) await loadReview(); else renderReviewBar();
+    }
+  } catch (e) { document.getElementById("progressTitle").textContent = "Cannot reach the app: " + e.message; }
 }
 
 document.getElementById("scan").onclick = () => send({ type: "matchapp-scan" });

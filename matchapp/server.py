@@ -29,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 import grouping  # noqa: E402
+import review  # noqa: E402
 import settings  # noqa: E402
 
 CFG = settings.CFG
@@ -129,6 +130,61 @@ def public_state(q):
         out.append({**m, "folders": folders, "combined": len(m["folders"]) > 1,
                     "suggest": suggest_for(q, m) if m["state"] == "needs_data" else None})
     return {"matches": out, "progress": PROGRESS, "shooter": CFG["shooter"], "active": q.get("active", ""), "capture": CAPTURE}
+
+
+# ---------------------------------------------------------------- review editor
+def match_of_folder(q, folder):
+    for m in q["matches"]:
+        if folder in m["folders"]:
+            return m
+    raise KeyError(folder)
+
+
+def review_state(q, mid):
+    m = find_match(q, mid)
+    folders = [{"name": f, **review.list_clips(EDITED, f)} for f in m["folders"]]
+    return {"match": m["id"], "title": m["title"], "state": m["state"], "pending": m.get("pending", []), "folders": folders}
+
+
+def send_file(handler, path, ctype):
+    """Send a file. Support one Range request, so that a video can jump to a time."""
+    size = path.stat().st_size
+    start, end, code = 0, size - 1, 200
+    rng = handler.headers.get("Range", "")
+    mm = re.match(r"bytes=(\d*)-(\d*)$", rng)
+    if mm:
+        if mm.group(1):
+            start = int(mm.group(1))
+            end = int(mm.group(2)) if mm.group(2) else size - 1
+        elif mm.group(2):
+            start = max(0, size - int(mm.group(2)))
+        end = min(end, size - 1)
+        code = 206 if start <= end else 416
+    if code == 416:
+        handler.send_response(416)
+        handler.send_header("Content-Range", f"bytes */{size}")
+        handler.end_headers()
+        return
+    handler.send_response(code)
+    handler.send_header("Content-Type", ctype)
+    handler.send_header("Accept-Ranges", "bytes")
+    handler.send_header("Content-Length", str(end - start + 1))
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    if code == 206:
+        handler.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+    handler.end_headers()
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(start)
+            left = end - start + 1
+            while left > 0:
+                chunk = fh.read(min(1 << 20, left))
+                if not chunk:
+                    break
+                handler.wfile.write(chunk)
+                left -= len(chunk)
+    except (BrokenPipeError, ConnectionResetError):
+        pass
 
 
 # ---------------------------------------------------------------- checks on a capture
@@ -429,6 +485,20 @@ class Handler(BaseHTTPRequestHandler):
                 ctype = "text/css" if f.suffix == ".css" else "application/javascript" if f.suffix == ".js" else "text/plain"
                 return self._send(200, f.read_bytes(), ctype)
             return self._send(404, {"error": "not found"})
+        if path in ("/media", "/thumb"):
+            if not self._auth():
+                return self._send(403, {"error": "bad token"})
+            qs = parse_qs(urlparse(self.path).query)
+            folder, name = qs.get("folder", [""])[0], qs.get("file", [""])[0]
+            with LOCK:
+                q = load_queue()
+            if folder not in all_folders(q) or "/" in name or not name.endswith(".mp4"):
+                return self._send(404, {"error": "not found"})
+            if path == "/thumb":
+                f = review.thumb_path(APP_DIR, EDITED, folder, name)
+                return send_file(self, f, "image/jpeg") if f else self._send(404, {"error": "no picture"})
+            f = EDITED / folder / name
+            return send_file(self, f, "video/mp4") if f.is_file() else self._send(404, {"error": "not found"})
         if not path.startswith("/api/"):
             return self._send(404, {"error": "not found"})
         if not self._auth():
@@ -437,6 +507,11 @@ class Handler(BaseHTTPRequestHandler):
             q = load_queue()
             if sync_matches(q):
                 save_queue(q)
+            if path == "/api/review":
+                try:
+                    return self._send(200, review_state(q, parse_qs(urlparse(self.path).query).get("match", [""])[0]))
+                except KeyError:
+                    return self._send(404, {"error": "unknown match"})
             if path == "/api/state":
                 return self._send(200, public_state(q))
             if path == "/api/config":
@@ -452,6 +527,19 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             return self._send(400, {"error": "bad json"})
+        if path == "/api/review/suggest":   # slow (Claude): do not hold the lock
+            try:
+                with LOCK:
+                    q = load_queue()
+                    match_of_folder(q, body["folder"])
+                items = review.list_clips(EDITED, body["folder"])
+                item = next(i for i in items["used"] + items["other"] if i["clip"] == body["clip"])
+                changes, why = review.suggest(item, str(body["text"])[:500])
+                return self._send(200, {"ok": True, "changes": changes, "explanation": why})
+            except (KeyError, StopIteration):
+                return self._send(404, {"error": "unknown clip"})
+            except (ValueError, OSError, subprocess.SubprocessError) as e:
+                return self._send(400, {"error": str(e)})
         try:
             with LOCK:
                 q = load_queue()
@@ -469,6 +557,29 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/active":
             find_match(q, body["match"])
             q["active"] = body["match"]
+            return {"ok": True}
+        if path == "/api/review/override":
+            m = match_of_folder(q, body["folder"])
+            clip = body["clip"]
+            if "/" in clip or not clip.endswith(".mp4"):
+                raise ValueError("bad clip name")
+            cur = review.apply_changes(EDITED, body["folder"], clip, body["changes"])
+            key = f"{body['folder']}|{clip}"
+            pend = m.setdefault("pending", [])
+            if key not in pend:
+                pend.append(key)
+            return {"ok": True, "overrides": cur, "text": review.describe(cur)}
+        if path == "/api/review/apply":
+            m = find_match(q, body["match"])
+            if PROGRESS["running"]:
+                raise ValueError("Processing is already running")
+            if m["state"] not in ("done", "error", "ready") or not all(has_data(f) for f in m["folders"]):
+                raise ValueError("This match cannot be processed now")
+            for other in q["matches"]:
+                other["process"] = False
+            m["state"], m["process"], m["pending"] = "ready", True, []
+            save_queue(q)
+            threading.Thread(target=process_all, args=(False,), daemon=True).start()
             return {"ok": True}
         if path == "/api/profile":
             PROFILE[:] = [{"id": str(p["id"]), "date": str(p["date"]), "name": str(p.get("name", ""))[:200]}
