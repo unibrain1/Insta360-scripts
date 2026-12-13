@@ -85,7 +85,7 @@ function banner() {
 
 // ---------------------------------------------------------------- review editor
 const REVIEW = { open: false, match: "", data: null, proposal: {}, busy: false, lastState: "" };
-const mediaUrl = (kind, folder, file) => `/${kind}?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(file)}&t=${TOKEN}`;
+const mediaUrl = (kind, folder, file, v = 0) => `/${kind}?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(file)}&v=${v}&t=${TOKEN}`;
 
 async function openReview(id) {
   REVIEW.open = true; REVIEW.match = id; REVIEW.proposal = {};
@@ -158,9 +158,11 @@ function stepper(folder, c, field, label) {
 function clipRow(folder, c) {
   const ov = c.overrides || {}, removed = !!ov.skip;
   const prop = REVIEW.proposal[c.clip];
-  const thumb = c.video && !removed
-    ? el("img", { class: "thumb", src: mediaUrl("thumb", folder, c.video), title: "Play", onclick: (ev) => {
-        const v = el("video", { class: "thumb", src: mediaUrl("media", folder, c.video), controls: "", autoplay: "" });
+  const thumb = c.busy
+    ? el("div", { class: "thumb empty" }, "Rendering… the video will show here when the match is done")
+    : c.video && !removed
+    ? el("img", { class: "thumb", src: mediaUrl("thumb", folder, c.video, c.version), title: "Play", onclick: (ev) => {
+        const v = el("video", { class: "thumb", src: mediaUrl("media", folder, c.video, c.version), controls: "", autoplay: "" });
         ev.target.replaceWith(v);
       } })
     : el("div", { class: "thumb empty" }, removed ? "Removed" : "No video yet");

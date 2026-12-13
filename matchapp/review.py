@@ -106,7 +106,7 @@ def describe(ov):
     return ", ".join(parts)
 
 
-def list_clips(edited, folder):
+def list_clips(edited, folder, busy=False):
     """Return the clips of a folder: used ones first (by stage label), then the others."""
     out_dir = Path(edited) / folder
     state = pipeline.read_json(pipeline.meta_dir(out_dir) / "state.json", {})
@@ -116,16 +116,17 @@ def list_clips(edited, folder):
         a = c.get("analysis", {})
         ok = a.get("status", "").startswith("ok")
         ov = overrides.get(name, {})
-        video = None
+        video, version = None, 0
         if ok and c.get("label"):
             f = out_dir / f"{c['label']} - horizontal.mp4"
-            video = f.name if f.exists() else None
+            if f.exists():
+                video, version = f.name, int(f.stat().st_mtime)
         item = {
             "clip": name, "recorded": c.get("recorded", ""), "label": c.get("label", ""), "status": a.get("status", ""),
             "stage": a.get("stage"), "beep": a.get("beep"), "start": a.get("start"), "end": a.get("end"),
             "clip_length": a.get("clip_length"), "last_shot": a.get("last_shot"), "time": a.get("time"),
             "end_reason": a.get("end_reason", ""), "warning": a.get("warning", ""), "end_words": a.get("end_words") or [],
-            "video": video, "overrides": ov, "overrides_text": describe(ov),
+            "video": video, "version": version, "busy": busy, "overrides": ov, "overrides_text": describe(ov),
         }
         (used if ok else other).append(item)
     used.sort(key=lambda i: i["recorded"])

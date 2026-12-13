@@ -142,7 +142,8 @@ def match_of_folder(q, folder):
 
 def review_state(q, mid):
     m = find_match(q, mid)
-    folders = [{"name": f, **review.list_clips(EDITED, f)} for f in m["folders"]]
+    busy = m["state"] == "processing"   # the files change while the match is processed
+    folders = [{"name": f, **review.list_clips(EDITED, f, busy)} for f in m["folders"]]
     return {"match": m["id"], "title": m["title"], "state": m["state"], "pending": m.get("pending", []), "folders": folders}
 
 
