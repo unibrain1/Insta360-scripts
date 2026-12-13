@@ -141,6 +141,23 @@ def clip_dates(q, folders):
     return out
 
 
+def my_score_dates(defn, scores, results):
+    """Local dates of your own score records. PractiScore stores the time in UTC."""
+    me = [x["sh_uuid"] for x in defn.get("match_shooters", [])
+          if (CFG["shooter"].get("member_number") and x.get("sh_id") == CFG["shooter"]["member_number"])
+          or f"{x.get('sh_fn', '')} {x.get('sh_ln', '')}".strip().lower() == CFG["shooter"].get("name", "").lower()]
+    out = set()
+    for st in scores.get("match_scores", []):
+        for sc in st.get("stage_stagescores", []):
+            if sc.get("shtr") in me and sc.get("mod"):
+                try:
+                    t = dt.datetime.strptime(sc["mod"][:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
+                except ValueError:
+                    continue
+                out.add(t.astimezone().date())
+    return out
+
+
 def check_capture(q, m, body):
     """Return (summary, problems). A problem means the captured match may be the wrong one."""
     defn, results = body["match_def"], body["results"]
@@ -149,18 +166,26 @@ def check_capture(q, m, body):
     summary = (f"{name} ({mdate}), {stages} stages. You: {results.get('division_name', '?')}, "
                f"overall {((results.get('match') or {}).get('overall') or ['?'])[0]} of {((results.get('match') or {}).get('overall') or ['?', '?', '?'])[2]}.")
     problems = []
-    try:
-        md = dt.date.fromisoformat(mdate)
-    except ValueError:
-        return summary, ["PractiScore gave no match date, so the date could not be checked."]
+    shown = lambda d: d.strftime("%b %-d, %Y")
     dates = clip_dates(q, m["folders"])
-    if dates:
-        first, last = min(dates), max(dates)
-        shown = lambda d: d.strftime("%b %-d, %Y")
-        if first != md:
-            problems.append(f"The match date is {shown(md)}, but the first clip date of this match is {shown(first)}.")
-        elif last > md + dt.timedelta(days=CFG["matching"].get("max_match_days", 7) - 1):
-            problems.append(f"The match starts {shown(md)}, but a clip is from {shown(last)}.")
+    mine = my_score_dates(defn, body["match_scores"], results)
+    if not dates:
+        return summary, problems
+    if mine:
+        # The date of each of your own scores is the best proof. It also works when staff start early.
+        lo, hi = min(mine) - dt.timedelta(days=1), max(mine) + dt.timedelta(days=1)
+        off = sorted(d for d in dates if not lo <= d <= hi)
+        if off:
+            problems.append(f"Your scores in this match are from {shown(min(mine))}" +
+                            (f" to {shown(max(mine))}" if max(mine) != min(mine) else "") +
+                            f", but the clips are from {shown(min(dates))}" + (f" to {shown(max(dates))}" if max(dates) != min(dates) else "") + ".")
+    else:
+        try:
+            md = dt.date.fromisoformat(str(defn.get("match_date", ""))[:10])
+        except ValueError:
+            return summary, ["PractiScore gave no match date and you have no scores here, so the date could not be checked."]
+        if min(dates) < md or max(dates) > md + dt.timedelta(days=CFG["matching"].get("max_match_days", 7) - 1):
+            problems.append(f"The match starts {shown(md)} and you have no scores in it. The clips are from {shown(min(dates))}.")
     return summary, problems
 
 
