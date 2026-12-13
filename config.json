@@ -79,7 +79,7 @@
       "division": "Division ({division}):  {place} of {total}   {percent}%",
       "overall": "Overall:  {place} of {total}   {percent}%",
       "closing_title": "MATCH RESULTS",
-      "title_division": "Division: {division}"
+      "title_division": "{division}"
     }
   }
 }

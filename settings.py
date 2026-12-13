@@ -48,7 +48,7 @@ DEFAULTS = {
             "stage": "STAGE {stage}", "time": "Time  {time}",
             "division": "Division ({division}):  {place} of {total}   {percent}%",
             "overall": "Overall:  {place} of {total}   {percent}%",
-            "closing_title": "MATCH RESULTS", "title_division": "Division: {division}",
+            "closing_title": "MATCH RESULTS", "title_division": "{division}",
         },
     },
 }
