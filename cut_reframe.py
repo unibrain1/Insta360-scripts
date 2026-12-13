@@ -16,6 +16,7 @@ Clips with no beep or no stage match are listed in cut_log.csv and left out.
 Run it again after a change. Clips that are already rendered with the same settings are kept.
 Your changes for a clip go in OUT/overrides.json, for example
   {"PRO_VID_x.mp4": {"skip": true}}  {"PRO_VID_x.mp4": {"stage": 4, "beep": 12.3, "end": 40.0, "look_down": 8}}
+  {"PRO_VID_x.mp4": {"end_pad": 3}}   (end 3 seconds later)   {"PRO_VID_x.mp4": {"start_pad": -1}}   (start 1 second earlier)
 
 All timing, framing and overlay settings are in config.json.
 Use the Python of the openai-whisper install. It has numpy, Pillow and whisper.

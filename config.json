@@ -26,6 +26,7 @@
     "keep_before_beep_s": 1.0,
     "stop_before_end_call_s": 0.25,
     "tail_without_end_call_s": 3.0,
+    "min_after_last_shot_s": 1.0,
     "stage_card_s": 1.0,
     "title_card_s": 3.0,
     "closing_card_s": 3.0,

@@ -92,12 +92,13 @@ def find_beeps(x):
 
 
 def find_end_call(model, wav, offset):
-    """Return the time just before "If you are finished", and the last words heard."""
+    """Return (time just before "If you are finished", the last words heard, the last words with times)."""
     result = model.transcribe(
         str(wav), language="en", word_timestamps=True,
         initial_prompt=CFG["matching"]["end_call_prompt"], condition_on_previous_text=False, fp16=False)
     words = [w for seg in result["segments"] for w in seg.get("words", [])]
     text = "".join(x["word"] for x in words)[-100:]
+    heard = [[x["word"].strip(), round(offset + x["start"], 2)] for x in words][-25:]
     margin = CFG["timing"]["stop_before_end_call_s"]
     for i, w in enumerate(words):
         if "unload" in w["word"].lower():
@@ -108,8 +109,8 @@ def find_end_call(model, wav, offset):
                     break
             else:
                 start = w["start"] - 1.5
-            return offset + start - margin, text
-    return None, text
+            return offset + start - margin, text, heard
+    return None, text, heard
 
 
 def onset_envelope(x):
@@ -345,7 +346,7 @@ def write_json(path, obj):
 def analyze_clip(model_getter, src, stages, ov, cache):
     """Find the beep, the stage and the end of one clip. Return a dict.
 
-    ov holds your changes for this clip (skip, stage, beep, start, end).
+    ov holds your changes for this clip (skip, stage, beep, start, end, start_pad, end_pad).
     cache is a dict (stored in state.json) that keeps the end call of a clip by its start time.
     """
     t = CFG["timing"]
@@ -378,6 +379,7 @@ def analyze_clip(model_getter, src, stages, ov, cache):
             a["status"] = "no stage match (weak: large time gap and the audio does not fit)"
             return a
         start = max(0.0, beep - t["keep_before_beep_s"])
+        last_shot = beep + (max(rec["shots"]) if rec["shots"] else rec["time"])
         if ov.get("start") is not None:
             start = float(ov["start"])
         a["start"] = round(start, 2)
@@ -390,14 +392,30 @@ def analyze_clip(model_getter, src, stages, ov, cache):
             if key not in cache:
                 wav2 = Path(tmp) / "b.wav"
                 extract_audio(src, wav2, start)
-                end_call, text = find_end_call(model_getter(), wav2, start)
-                cache[key] = {"end": end_call, "text": text}
+                end_call, text, heard = find_end_call(model_getter(), wav2, start)
+                cache[key] = {"end": end_call, "text": text, "words": heard}
             end, a["text"] = cache[key]["end"], cache[key]["text"]
+            a["end_words"] = cache[key].get("words")
             tail = ""
+            reason = f"end call heard at {end + t['stop_before_end_call_s']:.1f} s" if end is not None else ""
             if end is None:  # no end call is fine: stop a little after the last shot
-                end = min(length, beep + rec["time"] + t["tail_without_end_call_s"])
-                tail = " (no end call)"
+                end = min(length, last_shot + t["tail_without_end_call_s"])
+                tail, reason = " (no end call)", f"no end call: last shot + {t['tail_without_end_call_s']:g} s"
+            elif end < last_shot + t["min_after_last_shot_s"]:
+                # The end call time is wrong or too close to the last shot. Keep the last shot on screen.
+                end = last_shot + t["min_after_last_shot_s"]
+                tail, reason = " (end moved: after the last shot)", f"end call time was before the last shot: last shot + {t['min_after_last_shot_s']:g} s"
+        if ov.get("end") is not None:
+            reason = "end set by you"
+        if ov.get("start_pad") is not None:
+            start = max(0.0, start + float(ov["start_pad"]))
+            a["start"] = round(start, 2)
+        if ov.get("end_pad") is not None:
+            end += float(ov["end_pad"])
+            reason += f", {float(ov['end_pad']):+g} s by you"
         end = min(end, length)
+        a["last_shot"] = round(last_shot, 2)
+        a["end_reason"] = reason
         a["end"] = round(end, 2)
         a["status"] = "ok" + tail
         a["rec"] = {"stage": rec["stage"], "time": rec["time"], "shots": rec["shots"]}
@@ -477,6 +495,7 @@ def run_folder(input_dir, out_dir, match_data=None, orientations=ORIENTATIONS, p
     write_json(state_path, state)
 
     if not dry_run:  # pass 2: render
+        progress(f"Stage videos to make: {sum(1 for c in clips.values() if c['analysis'].get('status', '').startswith('ok'))}")
         cfg_key = sha({k: CFG[k] for k in ("framing", "video", "overlay", "cards", "timing")})
         for p in paths:
             c = clips[p.name]

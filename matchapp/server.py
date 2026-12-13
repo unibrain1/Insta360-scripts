@@ -39,7 +39,7 @@ QUEUE_FILE = APP_DIR / "queue.json"
 TOKEN_FILE = APP_DIR / "token"
 PYTHON = sys.executable
 LOCK = threading.RLock()
-PROGRESS = {"running": False, "lines": [], "current": ""}
+PROGRESS = {"running": False, "lines": [], "current": "", "match_no": 0, "matches_total": 0, "phase": "", "step_done": 0, "step_total": 0}
 CAPTURE = {"text": "", "kind": "info", "at": 0}   # last message from the extension
 
 
@@ -165,11 +165,27 @@ def notify(title, text):
                     "-e", "end run", str(text)[:200], str(title)[:100]], check=False)
 
 
-def run_cmd(cmd):
+def track(line, clip_count):
+    """Update the progress counters from one output line of cut_reframe.py."""
+    with LOCK:
+        if line.startswith("Analyzing "):
+            if PROGRESS["phase"] != "check":
+                PROGRESS.update(phase="check", step_done=0, step_total=clip_count)
+            PROGRESS["step_done"] += 1
+        elif line.startswith("Stage videos to make:"):
+            PROGRESS.update(phase="render", step_done=0, step_total=int(line.split(":")[1]))
+        elif line.startswith("Rendering "):
+            pass
+        elif line.endswith("is up to date") or line.startswith("  done:") or line.startswith("  FAILED"):
+            PROGRESS["step_done"] += 1
+
+
+def run_cmd(cmd, clip_count=0):
     """Run a command and log each line of its output. Return the exit code."""
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     for line in p.stdout:
         line = line.rstrip()
+        track(line, clip_count)
         if line and "warn" not in line.lower():
             log(line[:200])
     return p.wait()
@@ -179,9 +195,10 @@ def process_all(force=False):
     q = load_queue()
     todo = [m["id"] for m in q["matches"] if m["state"] in ("ready", "done", "error") and m.get("process")]
     with LOCK:
-        PROGRESS.update(running=True, current="")
+        PROGRESS.update(running=True, current="", match_no=0, matches_total=len(todo), phase="", step_done=0, step_total=0)
     try:
         for mid in todo:
+            PROGRESS["match_no"] += 1
             q = load_queue()
             m = find_match(q, mid)
             m["state"], m["message"] = "processing", ""
@@ -194,12 +211,14 @@ def process_all(force=False):
             for f in m["folders"]:
                 out = EDITED / f
                 log(f"Stage videos for {f}")
+                PROGRESS.update(phase="", step_done=0, step_total=0)
                 cmd = [str(SCRIPTS / "cut_reframe.py"), str(folder_path(q, f)), "--out", str(out)] + (["--force"] if force else [])
-                if run_cmd(cmd) != 0:
+                if run_cmd(cmd, count_clips(folder_path(q, f))) != 0:
                     ok = False
                 outs.append(str(out))
             if ok:
                 log("Building the match video")
+                PROGRESS.update(phase="build", step_done=0, step_total=0)
                 cmd = [str(SCRIPTS / "build_match.py")] + outs
                 if len(outs) > 1:
                     cmd += ["--combined-dir", str(EDITED / safe_name(m["title"]))]
@@ -212,7 +231,7 @@ def process_all(force=False):
             notify("Match video", f"{m['title']}: {'done' if ok else 'failed'}")
     finally:
         with LOCK:
-            PROGRESS.update(running=False, current="")
+            PROGRESS.update(running=False, current="", phase="", step_done=0, step_total=0)
         log("All done")
 
 

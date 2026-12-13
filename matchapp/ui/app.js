@@ -92,7 +92,15 @@ function render() {
   banner();
   const p = STATE.progress;
   document.getElementById("process").disabled = p.running || ready === 0;
-  document.getElementById("progressTitle").textContent = p.running ? `Processing: ${p.current || "starting"}` : "Idle";
+  document.getElementById("progressTitle").textContent = p.running
+    ? `Processing match ${p.match_no} of ${p.matches_total}: ${p.current || "starting"}`
+    : "Idle";
+  const phases = {
+    check: `Step 1 of 3: checking clips for a start beep. ${p.step_done} of ${p.step_total} checked.`,
+    render: `Step 2 of 3: making stage videos. ${p.step_done} of ${p.step_total} finished.`,
+    build: "Step 3 of 3: building the match video.",
+  };
+  document.getElementById("progressStep").textContent = p.running ? (phases[p.phase] || "Starting…") : "";
   const log = document.getElementById("log"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
   log.textContent = p.lines.slice(-60).join("\n");
   if (atEnd) log.scrollTop = log.scrollHeight;
