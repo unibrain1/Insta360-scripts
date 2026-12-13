@@ -14,4 +14,8 @@ if ! curl -fs "http://127.0.0.1:$PORT/" >/dev/null 2>&1; then
 fi
 # One window: the extension shows this app in the side panel next to PractiScore.
 # Click the "Match videos" extension icon to open the panel.
-[ "$1" = "--no-open" ] || open -a "Google Chrome" "https://practiscore.com/"
+if [ "$1" != "--no-open" ]; then
+    # "open -a" starts Chrome when it is closed. The side panel needs one click: Chrome does not let a script open it.
+    open -a "Google Chrome" "https://practiscore.com/"
+    osascript -e 'display notification "Click the M icon in Chrome to open the panel." with title "Match videos"' >/dev/null 2>&1
+fi
