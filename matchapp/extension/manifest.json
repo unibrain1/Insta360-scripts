@@ -24,5 +24,16 @@
   "side_panel": {
     "default_path": "sidepanel.html"
   },
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtMtvgPXYIdu/3lgyKmFpCXppbfDVNybJdFhBTQkvl/xNVZ8pGG0mWMJHVLCE5JcV7a73iUWKn/Bx+k9c7fn2iJaRIrH0FDxv8Co3o2ZbkWwqC1RtlxcZTUMY/ceY/K9M3eUVIRleP/91d9DG1nd2+V+TVnxUNWDKvAHiJXKyzgWOOjlzp4VCqHx2PVq/c4NXBC8nbFAst6hmLOGRUmc7wal4cEEWX/D2u7/xkJ/zOzYASc3juvgYlKlLueAGoH1D3h8xUR7KK1LYOSpWlogH4Jjhlm6HaGFlrZNcwPE7h5DM3HRzqhPKR7O0eS5aYPKFC9wBWkg8po+NDL+z+/9+EQIDAQAB"
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtMtvgPXYIdu/3lgyKmFpCXppbfDVNybJdFhBTQkvl/xNVZ8pGG0mWMJHVLCE5JcV7a73iUWKn/Bx+k9c7fn2iJaRIrH0FDxv8Co3o2ZbkWwqC1RtlxcZTUMY/ceY/K9M3eUVIRleP/91d9DG1nd2+V+TVnxUNWDKvAHiJXKyzgWOOjlzp4VCqHx2PVq/c4NXBC8nbFAst6hmLOGRUmc7wal4cEEWX/D2u7/xkJ/zOzYASc3juvgYlKlLueAGoH1D3h8xUR7KK1LYOSpWlogH4Jjhlm6HaGFlrZNcwPE7h5DM3HRzqhPKR7O0eS5aYPKFC9wBWkg8po+NDL+z+/9+EQIDAQAB",
+  "content_scripts": [
+    {
+      "matches": [
+        "http://127.0.0.1:8765/*"
+      ],
+      "js": [
+        "relay.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
 }

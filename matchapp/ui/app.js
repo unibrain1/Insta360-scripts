@@ -20,7 +20,8 @@ const el = (tag, attrs = {}, ...kids) => {
 const LABEL = { needs_data: "Needs match data", ready: "Ready", skipped: "Skipped", done: "Done", processing: "Processing", error: "Error" };
 
 // Ask the extension to work. It reads PractiScore in the browser tab.
-const send = (msg) => { if (window.parent !== window) window.parent.postMessage(msg, EXT_ORIGIN); };
+// In the side panel the parent page passes the message on. In a normal tab, a content script of the extension listens on this page.
+const send = (msg) => { if (window.parent !== window) window.parent.postMessage(msg, EXT_ORIGIN); else window.postMessage(msg, location.origin); };
 const capture = (id, fromTab = false) => async () => {
   try { await api("/api/active", { match: id }); } catch (e) { alert(e.message); return; }
   send({ type: "matchapp-capture", matchId: id, fromTab });
