@@ -133,7 +133,10 @@ def safe_name(s):
 def save_match_data(q, m, body):
     """Write match_def, match_scores, results.json and a .webloc link into each folder of the match."""
     defn, scores, results = body["match_def"], body["match_scores"], body["results"]
-    mid = body.get("match_id") or re.search(r"[0-9a-f-]{36}", body["url"]).group(0)
+    found = UUID_RE.search(body.get("url", ""))
+    mid = body.get("match_id") or (found.group(0) if found else "")
+    if not UUID_RE.fullmatch(str(mid)):
+        raise ValueError("The match id is not a valid UUID")
     for f in m["folders"]:
         d = match_data_dir(f)
         d.mkdir(parents=True, exist_ok=True)
@@ -221,6 +224,19 @@ def pick_folder():
 
 
 # ---------------------------------------------------------------- http
+def extension_origin():
+    """Origin of our own extension. Its ID comes from the pinned "key" in extension/manifest.json."""
+    import base64
+    import hashlib
+    key = json.load(open(HERE / "extension" / "manifest.json")).get("key", "")
+    digest = hashlib.sha256(base64.b64decode(key)).hexdigest()[:32]
+    return "chrome-extension://" + "".join(chr(ord("a") + int(c, 16)) for c in digest)
+
+
+EXT_ORIGIN = extension_origin()
+UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "matchapp"
 
@@ -230,15 +246,19 @@ class Handler(BaseHTTPRequestHandler):
     # -- helpers
     def _origin_ok(self):
         origin = self.headers.get("Origin", "")
-        return origin.startswith("chrome-extension://") or origin.startswith("http://127.0.0.1")
+        return origin == EXT_ORIGIN or origin.startswith("http://127.0.0.1")
 
     def _send(self, code, body, ctype="application/json"):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if ctype.startswith("text/html"):
+            # Only our extension (side panel) may frame the app. Blocks clickjacking.
+            self.send_header("Content-Security-Policy", f"frame-ancestors 'self' {EXT_ORIGIN}")
         origin = self.headers.get("Origin", "")
-        if origin.startswith("chrome-extension://"):
+        if origin == EXT_ORIGIN:
             self.send_header("Access-Control-Allow-Origin", origin)
         self.end_headers()
         self.wfile.write(data)
@@ -257,7 +277,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         origin = self.headers.get("Origin", "")
         self.send_response(204)
-        if origin.startswith("chrome-extension://"):
+        if origin == EXT_ORIGIN:
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Token")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -268,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
         if (path in ("/", "/index.html") or path.startswith("/ui/")) and not self._host_ok():
             return self._send(403, {"error": "bad host"})
         if path in ("/", "/index.html"):
-            html = (HERE / "ui" / "index.html").read_text().replace("__TOKEN__", self.server.token)
+            html = (HERE / "ui" / "index.html").read_text().replace("__TOKEN__", self.server.token).replace("__EXT__", EXT_ORIGIN)
             return self._send(200, html.encode(), "text/html; charset=utf-8")
         if path.startswith("/ui/"):
             f = (HERE / path.lstrip("/")).resolve()

@@ -1,4 +1,5 @@
 "use strict";
+const EXT_ORIGIN = document.querySelector('meta[name="matchapp-ext"]').content;
 const TOKEN = document.querySelector('meta[name="matchapp-token"]').content;
 let STATE = null;
 
@@ -22,7 +23,7 @@ const LABEL = { needs_data: "Needs match data", ready: "Ready", skipped: "Skippe
 const capture = (id) => async () => {
   try { await api("/api/active", { match: id }); } catch (e) { alert(e.message); return; }
   const msg = { type: "matchapp-capture" };
-  (window.parent !== window ? window.parent : window).postMessage(msg, "*");
+  if (window.parent !== window) window.parent.postMessage(msg, EXT_ORIGIN);
   refresh();
 };
 
