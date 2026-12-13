@@ -408,12 +408,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/process":
             if PROGRESS["running"]:
                 raise ValueError("Processing is already running")
-            pending = [m for m in q["matches"] if m["state"] == "needs_data"]
-            if pending:
-                raise ValueError(f"{len(pending)} match(es) still need data or SKIP")
-            for m in q["matches"]:
-                if m["state"] == "ready":
-                    m["process"] = True
+            ready = [m for m in q["matches"] if m["state"] == "ready"]
+            if not ready:
+                raise ValueError("No match is ready. Capture the data for at least one match first.")
+            for m in ready:
+                m["process"] = True
+            save_queue(q)
             threading.Thread(target=process_all, args=(bool(body.get("force")),), daemon=True).start()
             return {"ok": True}
         raise KeyError(path)

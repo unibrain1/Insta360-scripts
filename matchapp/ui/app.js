@@ -42,7 +42,7 @@ function banner() {
   if (STATE.progress.running) { title = "Processing"; text = "Cutting and rendering videos. Watch the log at the bottom. A notification shows when each match is done."; }
   else if (fresh && c.kind === "error") { title = "Capture failed"; text = c.text; cls = "error"; }
   else if (fresh && c.kind === "info") { title = "Capturing…"; text = c.text; cls = "busy"; }
-  else if (needs) { title = `Step 1: get the match data (${needs} left)`; text = (fresh && c.kind === "ok" ? c.text + " " : "") + "In the PractiScore tab, open the match page for one match below. Then press Capture on that match. Or press Skip if it was not a match."; }
+  else if (needs) { title = `Step 1: get the match data (${needs} left)`; text = (fresh && c.kind === "ok" ? c.text + " " : "") + "In the PractiScore tab, open the match page for one match below. Then press Capture on that match. Or press Skip if it was not a match." + (ready ? ` You can press Process now. It handles the ${ready} ready match(es) and leaves the others.` : ""); }
   else if (ready) { title = "Step 2: process"; text = (fresh && c.kind === "ok" ? c.text + " " : "") + "Every match has data or is skipped. Press Process at the bottom."; cls = "ok"; }
   else { title = "Nothing to do"; text = "Plug in the camera, or press Add folder."; }
   b.className = cls;
@@ -91,7 +91,7 @@ function render() {
     ? "" : "";
   banner();
   const p = STATE.progress;
-  document.getElementById("process").disabled = p.running || needs > 0 || ready === 0;
+  document.getElementById("process").disabled = p.running || ready === 0;
   document.getElementById("progressTitle").textContent = p.running ? `Processing: ${p.current || "starting"}` : "Idle";
   const log = document.getElementById("log"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
   log.textContent = p.lines.slice(-60).join("\n");
