@@ -11,6 +11,7 @@ Every /api call needs the token. The token is in edited/_app/token and is put in
 and the extension reads it from that page.
 """
 import argparse
+import datetime as dt
 import json
 import plistlib
 import re
@@ -40,7 +41,7 @@ TOKEN_FILE = APP_DIR / "token"
 PYTHON = sys.executable
 LOCK = threading.RLock()
 PROGRESS = {"running": False, "lines": [], "current": "", "match_no": 0, "matches_total": 0, "phase": "", "step_done": 0, "step_total": 0}
-CAPTURE = {"text": "", "kind": "info", "at": 0}   # last message from the extension
+CAPTURE = {"text": "", "kind": "info", "at": 0, "pending": ""}   # last message from the extension
 
 
 # ---------------------------------------------------------------- queue file
@@ -123,6 +124,44 @@ def public_state(q):
                     "adhoc": any(a["name"] == f for a in q["adhoc"])} for f in m["folders"]]
         out.append({**m, "folders": folders, "combined": len(m["folders"]) > 1})
     return {"matches": out, "progress": PROGRESS, "shooter": CFG["shooter"], "active": q.get("active", ""), "capture": CAPTURE}
+
+
+# ---------------------------------------------------------------- checks on a capture
+PENDING = {}   # match id -> captured data that waits for your confirmation
+
+
+def clip_dates(q, folders):
+    """Dates (date objects) of the clips in the folders, read from the PRO_VID_YYYYMMDD file names."""
+    out = set()
+    for f in folders:
+        for p in folder_path(q, f).glob("PRO_VID_*.mp4"):
+            mm = re.match(r"PRO_VID_(\d{8})_", p.name)
+            if mm:
+                out.add(dt.datetime.strptime(mm.group(1), "%Y%m%d").date())
+    return out
+
+
+def check_capture(q, m, body):
+    """Return (summary, problems). A problem means the captured match may be the wrong one."""
+    defn, results = body["match_def"], body["results"]
+    name, mdate = defn.get("match_name", "?"), str(defn.get("match_date", ""))[:10]
+    stages = len(defn.get("match_stages", []))
+    summary = (f"{name} ({mdate}), {stages} stages. You: {results.get('division_name', '?')}, "
+               f"overall {((results.get('match') or {}).get('overall') or ['?'])[0]} of {((results.get('match') or {}).get('overall') or ['?', '?', '?'])[2]}.")
+    problems = []
+    try:
+        md = dt.date.fromisoformat(mdate)
+    except ValueError:
+        return summary, ["PractiScore gave no match date, so the date could not be checked."]
+    dates = clip_dates(q, m["folders"])
+    if dates:
+        first, last = min(dates), max(dates)
+        shown = lambda d: d.strftime("%b %-d, %Y")
+        if first != md:
+            problems.append(f"The match date is {shown(md)}, but the first clip date of this match is {shown(first)}.")
+        elif last > md + dt.timedelta(days=CFG["matching"].get("max_match_days", 7) - 1):
+            problems.append(f"The match starts {shown(md)}, but a clip is from {shown(last)}.")
+    return summary, problems
 
 
 # ---------------------------------------------------------------- saving match data from the extension
@@ -357,12 +396,29 @@ class Handler(BaseHTTPRequestHandler):
             q["active"] = body["match"]
             return {"ok": True}
         if path == "/api/status":
-            CAPTURE.update(text=str(body.get("text", ""))[:300], kind=str(body.get("kind", "info"))[:10], at=time.time())
+            CAPTURE.update(text=str(body.get("text", ""))[:300], kind=str(body.get("kind", "info"))[:10], at=time.time(), pending="")
             return {"ok": True}
         if path == "/api/match/data":
             m = find_match(q, body["match"])
+            summary, problems = check_capture(q, m, body)
+            if problems:
+                PENDING[m["id"]] = body
+                CAPTURE.update(text=" ".join(problems) + " Captured: " + summary, kind="warn", at=time.time(), pending=m["id"])
+                return {"ok": False, "needs_confirm": True}
             save_match_data(q, m, body)
+            CAPTURE.update(text="Saved. " + summary, kind="ok", at=time.time(), pending="")
             return {"ok": True, "message": m["message"]}
+        if len(parts) == 4 and parts[1] == "match" and parts[3] in ("confirm", "cancel"):
+            m = find_match(q, parts[2])
+            body = PENDING.pop(m["id"], None)
+            if body is None:
+                raise ValueError("Nothing is waiting for confirmation")
+            if parts[3] == "confirm":
+                save_match_data(q, m, body)
+                CAPTURE.update(text="Saved. " + check_capture(q, m, body)[0], kind="ok", at=time.time(), pending="")
+            else:
+                CAPTURE.update(text="Capture cancelled. Nothing was saved.", kind="info", at=time.time(), pending="")
+            return {"ok": True}
         if len(parts) == 4 and parts[1] == "match":
             m = find_match(q, parts[2])
             act = parts[3]

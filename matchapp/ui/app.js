@@ -41,6 +41,14 @@ function banner() {
   let title, text, cls = "";
   if (STATE.progress.running) { title = "Processing"; text = "Cutting and rendering videos. Watch the log at the bottom. A notification shows when each match is done."; }
   else if (fresh && c.kind === "error") { title = "Capture failed"; text = c.text; cls = "error"; }
+  else if (c.pending) {
+    title = "Check this match before it is saved"; text = c.text; cls = "error";
+    b.className = cls;
+    b.append(el("b", {}, title), el("div", {}, text), el("div", { class: "row" },
+      el("button", { class: "primary", onclick: async () => { try { await api(`/api/match/${c.pending}/confirm`, {}); } catch (e) { alert(e.message); } refresh(); } }, "Save anyway"),
+      el("button", { onclick: async () => { try { await api(`/api/match/${c.pending}/cancel`, {}); } catch (e) { alert(e.message); } refresh(); } }, "Cancel")));
+    return;
+  }
   else if (fresh && c.kind === "info") { title = "Capturing…"; text = c.text; cls = "busy"; }
   else if (needs) { title = `Step 1: get the match data (${needs} left)`; text = (fresh && c.kind === "ok" ? c.text + " " : "") + "In the PractiScore tab, open the match page for one match below. Then press Capture on that match. Or press Skip if it was not a match." + (ready ? ` You can press Process now. It handles the ${ready} ready match(es) and leaves the others.` : ""); }
   else if (ready) { title = "Step 2: process"; text = (fresh && c.kind === "ok" ? c.text + " " : "") + "Every match has data or is skipped. Press Process at the bottom."; cls = "ok"; }

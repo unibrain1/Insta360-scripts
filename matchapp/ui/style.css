@@ -29,3 +29,4 @@ footer { border-top:1px solid var(--line); padding:8px 16px; background:#101215;
 #banner.ok { border-color:var(--ok); background:#14241a; } #banner.error { border-color:#f85149; background:#2a1517; }
 #banner.busy { border-color:var(--warn); background:#262114; } #banner div { margin-top:2px; }
 @media (max-width: 600px) { .card { flex-direction:column; } .actions { flex-direction:row; flex-wrap:wrap; align-self:stretch; } header { flex-wrap:wrap; } }
+#banner .row { margin-top:8px; display:flex; gap:8px; }

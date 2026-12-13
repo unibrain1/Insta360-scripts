@@ -158,11 +158,11 @@ async function capture() {
     match: res.match || {}, stages: res.stages,
   };
   const title = (tab.title || "").replace(/\s*\|\s*PractiScore.*$/i, "").trim() || data.match_def.match_name;
-  await appApi("/api/match/data", {
+  const saved = await appApi("/api/match/data", {
     match: match.id, match_id: id, url: "https://practiscore.com/results/all/" + id, title: data.match_def.match_name || title,
     match_def: data.match_def, match_scores: data.match_scores, results,
   });
-  await setStatus(`Saved: ${data.match_def.match_name}. ${Object.keys(res.stages).length} stages read.`, "ok");
+  // The app shows the result, or asks you to confirm when the match may be the wrong one.
 }
 
 let busy = false;
