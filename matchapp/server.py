@@ -91,6 +91,10 @@ def sync_matches(q):
                              "url": "", "state": "needs_data", "message": ""})
         q["next_id"] += 1
         changed = True
+    # a match is only ready while its data files exist (you may have deleted them)
+    for m in q["matches"]:
+        if m["state"] in ("ready", "done", "error") and not all(has_data(f) for f in m["folders"]):
+            m["state"], m["message"], changed = "needs_data", "The match data is gone. Capture it again.", True
     # forget folders that no longer exist
     for m in q["matches"]:
         keep = [f for f in m["folders"] if folder_path(q, f).exists()]

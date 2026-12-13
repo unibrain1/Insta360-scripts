@@ -57,7 +57,7 @@ function banner() {
   } else if (fresh && c.kind === "error") {
     cls = "error"; kids = [el("b", {}, "Capture failed"), line(c.text)];
   } else if (fresh && c.kind === "info") {
-    cls = "busy"; kids = [el("b", {}, "Capturing…"), line(c.text)];
+    cls = "busy"; kids = [el("b", {}, "Working…"), line(c.text)];
   } else {
     if (fresh && c.kind === "ok" && d) kids.push(line("✓ Saved: " + shortName(d.name), "ok"), ...facts(), el("div", { class: "gap" }));
     if (needs) {
