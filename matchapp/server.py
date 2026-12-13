@@ -122,7 +122,8 @@ def public_state(q):
     for m in q["matches"]:
         folders = [{"name": f, "clips": count_clips(folder_path(q, f)), "has_data": has_data(f),
                     "adhoc": any(a["name"] == f for a in q["adhoc"])} for f in m["folders"]]
-        out.append({**m, "folders": folders, "combined": len(m["folders"]) > 1})
+        out.append({**m, "folders": folders, "combined": len(m["folders"]) > 1,
+                    "suggest": suggest_for(q, m) if m["state"] == "needs_data" else None})
     return {"matches": out, "progress": PROGRESS, "shooter": CFG["shooter"], "active": q.get("active", ""), "capture": CAPTURE}
 
 
@@ -156,6 +157,43 @@ def my_score_dates(defn, scores, results):
                     continue
                 out.add(t.astimezone().date())
     return out
+
+
+# ---------------------------------------------------------------- match list from your profile
+PROFILE = []   # [{"id", "date", "name"}] from your PractiScore profile page
+GENERIC = {"the", "of", "and", "at", "a", "in", "match", "presented", "by", "uspsa", "ipsc", "cc01", "cc02", "cc03", "cc05", "2026", "usa"}
+
+
+def words(s):
+    return {w for w in re.findall(r"[a-z0-9]+", s.lower()) if w not in GENERIC and len(w) > 2}
+
+
+def suggest_for(q, m):
+    """Pick the PractiScore match for a folder group, from its clip dates and its title.
+
+    The match starts on or before the first clip date (staff and other days come earlier).
+    A match that starts on the same day fits by date alone. An earlier start needs a shared word in the name.
+    """
+    dates = clip_dates(q, m["folders"])
+    if not dates or not PROFILE:
+        return None
+    first = min(dates)
+    best = None
+    for p in PROFILE:
+        try:
+            start = dt.date.fromisoformat(p["date"])
+        except ValueError:
+            continue
+        gap = (first - start).days
+        if gap < 0 or gap > CFG["matching"].get("max_match_days", 7):
+            continue
+        shared = len(words(m["title"]) & words(p["name"])) + (1 if re.sub(r"\W", "", m["title"].lower().split(" (")[0]) in re.sub(r"\W", "", p["name"].lower()) else 0)
+        if gap > 0 and not shared:
+            continue
+        score = (-gap, shared)
+        if best is None or score > best[0]:
+            best = (score, p)
+    return {"id": best[1]["id"], "name": best[1]["name"], "date": best[1]["date"]} if best else None
 
 
 def capture_detail(body):
@@ -428,6 +466,11 @@ class Handler(BaseHTTPRequestHandler):
             find_match(q, body["match"])
             q["active"] = body["match"]
             return {"ok": True}
+        if path == "/api/profile":
+            PROFILE[:] = [{"id": str(p["id"]), "date": str(p["date"]), "name": str(p.get("name", ""))[:200]}
+                          for p in body.get("matches", []) if UUID_RE.fullmatch(str(p.get("id", "")))]
+            matched = sum(1 for m in q["matches"] if m["state"] == "needs_data" and suggest_for(q, m))
+            return {"ok": True, "matched": matched}
         if path == "/api/status":
             CAPTURE.update(text=str(body.get("text", ""))[:300], kind=str(body.get("kind", "info"))[:10], at=time.time(), pending="", problems=[], detail=None)
             return {"ok": True}

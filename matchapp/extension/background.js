@@ -103,21 +103,69 @@ async function pageScrape(shooterName, divisionName) {
   return out;
 }
 
-async function capture() {
-  const cfg = await appApi("/api/config");
-  const st = await appApi("/api/state");
-  if (!st.active) throw new Error("In the app, press 'Select for capture' on a match first.");
-  const match = st.matches.find(m => m.id === st.active);
-  if (!match) throw new Error("The selected match is gone. Select it again.");
+// Open a URL in a tab and wait until it has loaded.
+async function goTo(tab, url) {
+  await chrome.tabs.update(tab.id, { url });
+  await new Promise(res => {
+    const fn = (tid, info) => { if (tid === tab.id && info.status === "complete") { chrome.tabs.onUpdated.removeListener(fn); res(); } };
+    chrome.tabs.onUpdated.addListener(fn);
+    setTimeout(res, 20000);
+  });
+  await new Promise(r => setTimeout(r, 1500));
+}
 
+// The PractiScore tab to work in. Make one when none is open.
+async function psTab() {
   const tabs = await chrome.tabs.query({});
   const ps = tabs.filter(t => t.url && /^https:\/\/([^/]*\.)?practiscore\.com\//.test(t.url));
-  const tab = ps.find(t => t.active) || ps[0];
-  if (!tab) throw new Error("No PractiScore tab is open. Open practiscore.com in a tab, and go to the match.");
-  const idMatch = tab.url.match(UUID);
-  if (!idMatch) throw new Error("The PractiScore tab is not on a match page. Browse to the match first.");
-  const id = idMatch[0];
+  return ps.find(t => t.active) || ps[0] || await chrome.tabs.create({ url: "https://practiscore.com/", active: true });
+}
+
+// Read your match list from your PractiScore profile and give it to the app.
+async function scanProfile() {
+  await setStatus("Reading your match list from PractiScore…");
+  const tab = await psTab();
+  await goTo(tab, "https://practiscore.com/associate/step2");
+  const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pageReadProfile });
+  if (!result.length) throw new Error("No matches on your profile page. Sign in to PractiScore first.");
+  const r = await appApi("/api/profile", { matches: result });
+  await setStatus(`Found ${result.length} matches on your profile. ${r.matched} of your folders matched.`, "ok");
+}
+
+// Capture all folders that have a matched PractiScore match. Stop at the first problem.
+async function captureAll() {
+  const st = await appApi("/api/state");
+  const todo = st.matches.filter(m => m.state === "needs_data" && m.suggest);
+  if (!todo.length) throw new Error("No folder has a matched PractiScore match. Press 'Scan my PractiScore profile' first.");
+  for (let i = 0; i < todo.length; i++) {
+    await setStatus(`Capturing match ${i + 1} of ${todo.length}: ${todo[i].title}`);
+    const r = await capture({ matchId: todo[i].id });
+    if (r && r.needs_confirm) return;   // wait for your answer
+  }
+  await setStatus(`Captured ${todo.length} matches.`, "ok");
+}
+
+async function capture(opts = {}) {
+  const cfg = await appApi("/api/config");
+  const st = await appApi("/api/state");
+  const mid = opts.matchId || st.active;
+  if (!mid) throw new Error("Press Capture on a match first.");
+  const match = st.matches.find(m => m.id === mid);
+  if (!match) throw new Error("The match is gone. Try again.");
+  await appApi("/api/active", { match: mid });
+
+  const tab = await psTab();
+  let id;
+  if (match.suggest && !opts.fromTab) {
+    id = match.suggest.id;
+  } else {
+    const idMatch = (tab.url || "").match(UUID);
+    if (!idMatch) throw new Error("The PractiScore tab is not on a match page. Browse to the match first.");
+    id = idMatch[0];
+  }
   const here = (u) => new URL(u).pathname;
+  // The match data call needs a PractiScore page with a CSRF token. Any page of the site works.
+  if (!/practiscore\.com/.test(tab.url || "")) await goTo(tab, "https://practiscore.com/");
 
   await setStatus(`Step 1 of 2: reading the match data for "${match.title}"…`);
   const [{ result: data }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pageFetchData, args: [id] });
@@ -131,15 +179,9 @@ async function capture() {
   const division = sh.sh_dvp;
 
   // The results drop-downs live on /results/all/<id>. Go there if the tab is on another page.
-  if (!/^\/results\/(all|new)\//.test(here(tab.url))) {
+  if (!here(tab.url).startsWith("/results/all/" + id) && !here(tab.url).startsWith("/results/new/" + id)) {
     await setStatus("Opening the results page…");
-    await chrome.tabs.update(tab.id, { url: "https://practiscore.com/results/all/" + id });
-    await new Promise(res => {
-      const fn = (tid, info) => { if (tid === tab.id && info.status === "complete") { chrome.tabs.onUpdated.removeListener(fn); res(); } };
-      chrome.tabs.onUpdated.addListener(fn);
-      setTimeout(res, 20000);
-    });
-    await new Promise(r => setTimeout(r, 1500));
+    await goTo(tab, "https://practiscore.com/results/all/" + id);
   }
   await setStatus(`Step 2 of 2: reading your placements (${shooterName}, ${division})…`);
   let [{ result: res }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", func: pageReadResults, args: [sh.sh_uuid] });
@@ -163,6 +205,25 @@ async function capture() {
     match_def: data.match_def, match_scores: data.match_scores, results,
   });
   // The app shows the result, or asks you to confirm when the match may be the wrong one.
+  return saved;
+}
+
+// Runs in your profile page. Return the list of matches: date, name, ID.
+function pageReadProfile() {
+  const U = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+  const out = [];
+  for (const r of document.querySelectorAll("tr")) {
+    const cells = [...r.querySelectorAll("td")].map(c => c.textContent.replace(/\s+/g, " ").trim()).filter(Boolean);
+    const date = (cells.join(" ").match(/\d{4}-\d{2}-\d{2}/) || [])[0];
+    if (!date || cells.length < 2) continue;
+    let id = "";
+    for (const el of [r, ...r.querySelectorAll("*")]) {
+      for (const a of el.getAttributeNames()) { const m = (el.getAttribute(a) || "").match(U); if (m) { id = m[0]; break; } }
+      if (id) break;
+    }
+    if (id) out.push({ id, date, name: cells.find(c => c !== date) || "" });
+  }
+  return out;
 }
 
 let busy = false;
@@ -176,7 +237,9 @@ async function guarded(fn) {
 
 chrome.runtime.onMessage.addListener((msg, sender, send) => {
   if (msg.type === "capture") {
-    guarded(capture).then(send);
+    guarded(() => msg.all ? captureAll() : capture({ matchId: msg.matchId, fromTab: msg.fromTab })).then(send);
+  } else if (msg.type === "scan") {
+    guarded(scanProfile).then(send);
   } else return false;
   return true;
 });
