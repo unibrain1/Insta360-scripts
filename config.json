@@ -46,6 +46,11 @@
     "fps": 50,
     "crf": 18,
     "preset": "fast",
+    "_build_help": "Encoder for the match video build. build_encoder: x264 or videotoolbox (the Mac video chip). build_preset: x264 speed (fast, veryfast). build_bitrate_mbps: videotoolbox only. build_parallel: build both orientations at the same time.",
+    "build_encoder": "x264",
+    "build_preset": "fast",
+    "build_bitrate_mbps": 30,
+    "build_parallel": false,
     "horizontal": {"width": 1920, "height": 1080, "fov": 1.0},
     "vertical": {"width": 1080, "height": 1920, "fov": 1.0}
   },

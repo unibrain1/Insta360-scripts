@@ -1,6 +1,7 @@
 """Read config.json (next to this file) and fill in defaults for keys that are missing."""
 import copy
 import json
+import os
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -26,6 +27,7 @@ DEFAULTS = {
     "framing": {"look_down_deg": 6.0, "smoothness": 0.5, "horizon_lock_percent": 100, "intermediate_mbps": 60},
     "video": {
         "fps": 50, "crf": 18, "preset": "fast",
+        "build_encoder": "x264", "build_preset": "fast", "build_bitrate_mbps": 30, "build_parallel": False,
         "horizontal": {"width": 1920, "height": 1080, "fov": 1.0},
         "vertical": {"width": 1080, "height": 1920, "fov": 1.0},
     },
@@ -68,7 +70,7 @@ def _merge(base, extra):
 
 def load(path=None):
     """Return the settings as a nested dict."""
-    path = Path(path) if path else CONFIG_FILE
+    path = Path(path) if path else Path(os.environ.get("MATCH_CONFIG") or CONFIG_FILE)
     user = json.load(open(path)) if path.exists() else {}
     return _merge(DEFAULTS, user)
 

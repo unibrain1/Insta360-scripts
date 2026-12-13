@@ -32,7 +32,11 @@ CFG = settings.CFG
 V = CFG["video"]
 T = CFG["timing"]
 FPS = V["fps"]
-VENC = ["-c:v", "libx264", "-crf", str(V["crf"]), "-preset", V["preset"], "-pix_fmt", "yuv420p", "-r", str(FPS)]
+if V.get("build_encoder") == "videotoolbox":   # the Mac video chip: much faster, set by bitrate
+    VENC = ["-c:v", "h264_videotoolbox", "-b:v", f"{V.get('build_bitrate_mbps', 30)}M", "-profile:v", "high",
+            "-pix_fmt", "yuv420p", "-r", str(FPS)]
+else:
+    VENC = ["-c:v", "libx264", "-crf", str(V["crf"]), "-preset", V.get("build_preset", V["preset"]), "-pix_fmt", "yuv420p", "-r", str(FPS)]
 AENC = ["-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"]
 
 
@@ -137,11 +141,19 @@ def main():
     if not files:
         sys.exit(f"No match files in {match_data}")
     info = pipeline.load_info(files[0], match_data / "results.json")
-    for orient in orients:
+    def one(orient):
         for d in day_dirs:
             build([d], d, orient, info, "day: ")
         if a.combined_dir:
             build(day_dirs, Path(a.combined_dir), orient, info, "combined: ")
+
+    if V.get("build_parallel") and len(orients) > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(len(orients)) as ex:
+            list(ex.map(one, orients))   # list() raises an error from a worker
+    else:
+        for orient in orients:
+            one(orient)
 
 
 if __name__ == "__main__":
