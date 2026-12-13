@@ -27,7 +27,7 @@ DEFAULTS = {
     "framing": {"look_down_deg": 6.0, "smoothness": 0.5, "horizon_lock_percent": 100, "intermediate_mbps": 60},
     "video": {
         "fps": 50, "crf": 18, "preset": "fast",
-        "build_encoder": "x264", "build_preset": "fast", "build_bitrate_mbps": 30, "build_parallel": False,
+        "render_jobs": 1, "stage_encoder": "x264", "stage_bitrate_mbps": 30, "build_encoder": "x264", "build_preset": "fast", "build_bitrate_mbps": 30, "build_parallel": False,
         "horizontal": {"width": 1920, "height": 1080, "fov": 1.0},
         "vertical": {"width": 1080, "height": 1920, "fov": 1.0},
     },

@@ -265,6 +265,13 @@ def make_project(src, tmp):
     return json.load(open(proj))
 
 
+def stage_video_encoder(v):
+    """ffmpeg video encoder arguments for the stage video: x264, or the Mac video chip (much faster)."""
+    if v.get("stage_encoder") == "videotoolbox":
+        return ["-c:v", "h264_videotoolbox", "-b:v", f"{v.get('stage_bitrate_mbps', 30)}M", "-profile:v", "high", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-crf", str(v["crf"]), "-preset", v["preset"], "-pix_fmt", "yuv420p"]
+
+
 def render_orientation(base, tmp, dest, start, end, beep, rec, orient, card_img, look_down):
     v = CFG["video"]
     g = v[orient]
@@ -305,8 +312,7 @@ def render_orientation(base, tmp, dest, start, end, beep, rec, orient, card_img,
            f"[b][2:v]overlay=0:0:enable='gte(t,{dur:.3f})'[o];"
            f"[0:a]apad=pad_dur={card_s}[aa]",
            "-map", "[o]", "-map", "[aa]", "-t", f"{dur + card_s:.3f}", "-r", str(FPS),
-           "-c:v", "libx264", "-crf", str(v["crf"]), "-preset", v["preset"], "-pix_fmt", "yuv420p",
-           "-c:a", "aac", "-b:a", "160k", str(dest)]
+           *stage_video_encoder(v), "-c:a", "aac", "-b:a", "160k", str(dest)]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
     def feed():
@@ -492,6 +498,49 @@ def stage_card_for(info, rec, w, h):
                             rec["time"], res.get("division_name", ""), st.get("division"), st.get("overall"))
 
 
+def render_clip_job(job):
+    """Render one clip in each orientation of job["todo"]. Run in a worker process. Return None or an error text."""
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = make_project(job["src"], tmp)
+            for o in job["todo"]:
+                g = CFG["video"][o]
+                render_orientation(base, tmp, job["outs"][o], job["start"], job["end"], job["beep"], job["rec"], o,
+                                   stage_card_for(job["info"], job["rec"], g["width"], g["height"]), job["look_down"])
+        return None
+    except Exception as e:  # report it to the main process
+        return str(e)
+
+
+def run_jobs(jobs, clips, state, state_path, progress, workers):
+    """Render the clips, several at the same time. The Gyroflow step does not use the whole Mac, so 3 at once is faster."""
+    def finish(job, err):
+        c = clips[job["name"]]
+        if err is None:
+            for o in job["todo"]:
+                c.setdefault("render_keys", {})[o] = job["key"]
+            c["outputs"] = {**c.get("outputs", {}), **{o: Path(f).name for o, f in job["outs"].items()}}
+            progress(f"  done: {job['label']}")
+        else:
+            c["analysis"]["status"] = f"error: {err}"
+            progress(f"  FAILED: {err}")
+        write_json(state_path, state)
+
+    if workers <= 1 or len(jobs) <= 1:
+        for job in jobs:
+            progress(f"Rendering {job['name']} as {job['label']}")
+            finish(job, render_clip_job(job))
+        return
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    with ProcessPoolExecutor(min(workers, len(jobs))) as ex:
+        futures = {}
+        for job in jobs:
+            progress(f"Rendering {job['name']} as {job['label']}")
+            futures[ex.submit(render_clip_job, job)] = job
+        for fut in as_completed(futures):
+            finish(futures[fut], fut.result())
+
+
 def run_folder(input_dir, out_dir, match_data=None, orientations=ORIENTATIONS, progress=print,
                force=False, dry_run=False, only=None):
     """Analyze every clip in input_dir and render its stage videos into out_dir.
@@ -554,6 +603,7 @@ def run_folder(input_dir, out_dir, match_data=None, orientations=ORIENTATIONS, p
     if not dry_run:  # pass 2: render
         progress(f"Stage videos to make: {sum(1 for c in clips.values() if c['analysis'].get('status', '').startswith('ok'))}")
         cfg_key = sha({k: CFG[k] for k in ("framing", "video", "overlay", "cards", "timing")})
+        jobs = []
         for p in paths:
             c = clips[p.name]
             a = c["analysis"]
@@ -573,22 +623,10 @@ def run_folder(input_dir, out_dir, match_data=None, orientations=ORIENTATIONS, p
                 progress(f"{p.name}: {c['label']} is up to date")
                 c["outputs"] = {**c.get("outputs", {}), **{o: f.name for o, f in outs.items()}}
                 continue
-            progress(f"Rendering {p.name} as {c['label']}")
-            rec = dict(a["rec"])
-            try:
-                with tempfile.TemporaryDirectory() as tmp:
-                    base = make_project(p, tmp)
-                    for o in todo:
-                        g = CFG["video"][o]
-                        render_orientation(base, tmp, outs[o], a["start"], a["end"], a["beep"], rec, o,
-                                           stage_card_for(info, rec, g["width"], g["height"]), look_down)
-                        keys[o] = key
-                c["outputs"] = {**c.get("outputs", {}), **{o: f.name for o, f in outs.items()}}
-                progress(f"  done: {c['label']}")
-            except Exception as e:
-                c["analysis"]["status"] = f"error: {e}"
-                progress(f"  FAILED: {e}")
-            write_json(state_path, state)
+            jobs.append({"name": p.name, "src": str(p), "label": c["label"], "start": a["start"], "end": a["end"],
+                         "beep": a["beep"], "rec": dict(a["rec"]), "todo": todo, "outs": {o: str(outs[o]) for o in orientations},
+                         "look_down": look_down, "info": info, "key": key})
+        run_jobs(jobs, clips, state, state_path, progress, int(CFG["video"].get("render_jobs", 1)))
 
     # drop outputs of labels that no longer exist (a clip was re-assigned or skipped)
     wanted = {f"{c['label']} - {o}.mp4" for c in clips.values() if c.get("label") for o in ORIENTATIONS}
