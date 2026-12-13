@@ -26,7 +26,6 @@ SUBTITLE_OPTIONS=(
     "Club A"
     "Club B"
     "Club C"
-    "Donald Indoor"
     "Club D"
     "Other"
 )
@@ -493,6 +492,11 @@ cleanup_old_folders() {
 }
 
 cleanup_old_folders
+
+read -rp "Open the match video app to process these folders? [Y/n] " ans
+if [[ ! "$ans" =~ ^[Nn] ]]; then
+    "$(dirname "$0")/launch.sh"
+fi
 
 say "${BLUE}========================================${NC}"
 read -rp "Press ENTER to close..."

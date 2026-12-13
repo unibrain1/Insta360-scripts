@@ -1,0 +1,83 @@
+{
+  "_help": "Settings for the match video scripts. Change a value, save, and run again. Colors are [red, green, blue, alpha] from 0 to 255. Sizes are in pixels for a 1920x1080 picture; vertical video scales them. A key you remove uses its default from settings.py.",
+
+  "shooter": {
+    "member_number": "A12345",
+    "name": "Your Name"
+  },
+
+  "paths": {
+    "by_date": "/Users/USER/Movies/Insta360/by_date",
+    "edited": "/Users/USER/Movies/Insta360/edited",
+    "gyroflow": "/Applications/Gyroflow.app/Contents/MacOS/gyroflow",
+    "font": "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
+  },
+
+  "matching": {
+    "camera_time_zone": "America/Los_Angeles",
+    "whisper_model": "small.en",
+    "max_time_gap_s": 720,
+    "close_time_gap_s": 30,
+    "min_audio_score": 3.0,
+    "end_call_prompt": "If you are finished, unload and show clear. Standby. Range is clear."
+  },
+
+  "timing": {
+    "keep_before_beep_s": 1.0,
+    "stop_before_end_call_s": 0.25,
+    "tail_without_end_call_s": 3.0,
+    "stage_card_s": 1.0,
+    "title_card_s": 3.0,
+    "closing_card_s": 3.0,
+    "fade_s": 0.5
+  },
+
+  "framing": {
+    "look_down_deg": 6.0,
+    "smoothness": 0.5,
+    "horizon_lock_percent": 100,
+    "intermediate_mbps": 60
+  },
+
+  "video": {
+    "fps": 50,
+    "crf": 18,
+    "preset": "fast",
+    "horizontal": {"width": 1920, "height": 1080, "fov": 1.0},
+    "vertical": {"width": 1080, "height": 1920, "fov": 1.0}
+  },
+
+  "overlay": {
+    "box": {
+      "horizontal": {"width": 760, "height": 190, "x": 40, "y_from_bottom": 230},
+      "vertical": {"width": 760, "height": 190, "x": 40, "y_from_bottom": 330}
+    },
+    "timer_font_px": 88,
+    "line_font_px": 44,
+    "label_font_px": 44,
+    "background": [0, 0, 0, 170],
+    "corner_radius": 22,
+    "timer_color": [255, 255, 255, 255],
+    "label_color": [200, 200, 200, 255],
+    "shot_color": [255, 214, 10, 255],
+    "text": {"time": "TIME", "shot": "SHOT", "split": "SPLIT", "no_shot_yet": "SHOT 0   SPLIT --"}
+  },
+
+  "cards": {
+    "dim_alpha": 150,
+    "panel_color": [10, 10, 10, 235],
+    "background_color": [8, 8, 8, 255],
+    "title_color": [255, 255, 255, 255],
+    "text_color": [255, 255, 255, 255],
+    "highlight_color": [255, 214, 10, 255],
+    "muted_color": [200, 200, 200, 255],
+    "text": {
+      "stage": "STAGE {stage}",
+      "time": "Time  {time}",
+      "division": "Division ({division}):  {place} of {total}   {percent}%",
+      "overall": "Overall:  {place} of {total}   {percent}%",
+      "closing_title": "MATCH RESULTS",
+      "title_division": "Division: {division}"
+    }
+  }
+}

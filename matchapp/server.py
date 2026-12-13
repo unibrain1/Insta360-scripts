@@ -1,0 +1,424 @@
+#!/opt/homebrew/Cellar/openai-whisper/20250625_8/libexec/bin/python
+"""Local app for the match video workflow. It listens on 127.0.0.1 only.
+
+  server.py [--port 8765]
+
+The app page (ui/index.html) lists the folders, groups multi-day matches, and takes a
+PractiScore match (URL and data) for each group from the Chrome extension. When every
+group has data or is skipped, the Process button runs the pipeline in the background.
+
+Every /api call needs the token. The token is in edited/_app/token and is put in the app page,
+and the extension reads it from that page.
+"""
+import argparse
+import json
+import plistlib
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+import grouping  # noqa: E402
+import settings  # noqa: E402
+
+CFG = settings.CFG
+SCRIPTS = HERE.parent
+BY_DATE = Path(CFG["paths"]["by_date"])
+EDITED = Path(CFG["paths"]["edited"])
+APP_DIR = EDITED / "_app"
+QUEUE_FILE = APP_DIR / "queue.json"
+TOKEN_FILE = APP_DIR / "token"
+PYTHON = sys.executable
+LOCK = threading.RLock()
+PROGRESS = {"running": False, "lines": [], "current": ""}
+CAPTURE = {"text": "", "kind": "info", "at": 0}   # last message from the extension
+
+
+# ---------------------------------------------------------------- queue file
+def load_queue():
+    try:
+        q = json.load(open(QUEUE_FILE))
+    except (OSError, ValueError):
+        q = {}
+    q.setdefault("matches", [])
+    q.setdefault("adhoc", [])       # [{"name":..., "path":...}] folders outside by_date
+    q.setdefault("next_id", 1)
+    q.setdefault("active", "")      # the match the extension fills next
+    return q
+
+
+def save_queue(q):
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = QUEUE_FILE.with_suffix(".tmp")
+    json.dump(q, open(tmp, "w"), indent=1)
+    tmp.replace(QUEUE_FILE)
+
+
+def folder_path(q, name):
+    for a in q["adhoc"]:
+        if a["name"] == name:
+            return Path(a["path"])
+    return BY_DATE / name
+
+
+def all_folders(q):
+    names = grouping.list_folders(BY_DATE) if BY_DATE.exists() else []
+    names += [a["name"] for a in q["adhoc"] if a["name"] not in names]
+    return names
+
+
+def count_clips(path):
+    return len(list(Path(path).glob("PRO_VID_*.mp4")))
+
+
+def sync_matches(q):
+    """Add a match (a suggested group) for every folder that is not in any match yet."""
+    known = {f for m in q["matches"] for f in m["folders"]}
+    new = [n for n in all_folders(q) if n not in known]
+    changed = False
+    for g in grouping.suggest_groups(new):
+        q["matches"].append({"id": f"m{q['next_id']}", "title": grouping.group_title(g), "folders": g,
+                             "url": "", "state": "needs_data", "message": ""})
+        q["next_id"] += 1
+        changed = True
+    # forget folders that no longer exist
+    for m in q["matches"]:
+        keep = [f for f in m["folders"] if folder_path(q, f).exists()]
+        if keep != m["folders"]:
+            m["folders"], changed = keep, True
+    before = len(q["matches"])
+    q["matches"] = [m for m in q["matches"] if m["folders"]]
+    return changed or before != len(q["matches"])
+
+
+def find_match(q, mid):
+    for m in q["matches"]:
+        if m["id"] == mid:
+            return m
+    raise KeyError(mid)
+
+
+def match_data_dir(folder):
+    return EDITED / folder / "match_data"
+
+
+def has_data(folder):
+    d = match_data_dir(folder)
+    return bool(list(d.glob("*_match_def.json")) and list(d.glob("*_match_scores.json")) and (d / "results.json").exists())
+
+
+def public_state(q):
+    out = []
+    for m in q["matches"]:
+        folders = [{"name": f, "clips": count_clips(folder_path(q, f)), "has_data": has_data(f),
+                    "adhoc": any(a["name"] == f for a in q["adhoc"])} for f in m["folders"]]
+        out.append({**m, "folders": folders, "combined": len(m["folders"]) > 1})
+    return {"matches": out, "progress": PROGRESS, "shooter": CFG["shooter"], "active": q.get("active", ""), "capture": CAPTURE}
+
+
+# ---------------------------------------------------------------- saving match data from the extension
+def safe_name(s):
+    return re.sub(r"[^\w .,()+\-]+", "_", s).strip() or "match"
+
+
+def save_match_data(q, m, body):
+    """Write match_def, match_scores, results.json and a .webloc link into each folder of the match."""
+    defn, scores, results = body["match_def"], body["match_scores"], body["results"]
+    mid = body.get("match_id") or re.search(r"[0-9a-f-]{36}", body["url"]).group(0)
+    for f in m["folders"]:
+        d = match_data_dir(f)
+        d.mkdir(parents=True, exist_ok=True)
+        for old in list(d.glob("*_match_def.json")) + list(d.glob("*_match_scores.json")) + list(d.glob("*.webloc")):
+            old.unlink()
+        json.dump(defn, open(d / f"{mid}_match_def.json", "w"))
+        json.dump(scores, open(d / f"{mid}_match_scores.json", "w"))
+        json.dump(results, open(d / "results.json", "w"), indent=1)
+        title = safe_name(body.get("title") or defn.get("match_name", "PractiScore"))
+        (d / f"{title}.webloc").write_bytes(plistlib.dumps({"URL": body["url"]}, fmt=plistlib.FMT_XML))
+    m["url"] = body["url"]
+    m["state"] = "ready"
+    m["message"] = f"Data saved for {len(m['folders'])} folder(s)"
+
+
+# ---------------------------------------------------------------- processing
+def log(line):
+    with LOCK:
+        PROGRESS["lines"].append(f"{time.strftime('%H:%M:%S')} {line}")
+        del PROGRESS["lines"][:-300]
+
+
+def notify(title, text):
+    # Pass the text as arguments. Never put it in the AppleScript source.
+    subprocess.run(["osascript", "-e", "on run argv", "-e", "display notification (item 1 of argv) with title (item 2 of argv)",
+                    "-e", "end run", str(text)[:200], str(title)[:100]], check=False)
+
+
+def run_cmd(cmd):
+    """Run a command and log each line of its output. Return the exit code."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    for line in p.stdout:
+        line = line.rstrip()
+        if line and "warn" not in line.lower():
+            log(line[:200])
+    return p.wait()
+
+
+def process_all(force=False):
+    q = load_queue()
+    todo = [m["id"] for m in q["matches"] if m["state"] in ("ready", "done", "error") and m.get("process")]
+    with LOCK:
+        PROGRESS.update(running=True, current="")
+    try:
+        for mid in todo:
+            q = load_queue()
+            m = find_match(q, mid)
+            m["state"], m["message"] = "processing", ""
+            m["process"] = False
+            save_queue(q)
+            PROGRESS["current"] = m["title"]
+            log(f"=== {m['title']}")
+            ok = True
+            outs = []
+            for f in m["folders"]:
+                out = EDITED / f
+                log(f"Stage videos for {f}")
+                cmd = [str(SCRIPTS / "cut_reframe.py"), str(folder_path(q, f)), "--out", str(out)] + (["--force"] if force else [])
+                if run_cmd(cmd) != 0:
+                    ok = False
+                outs.append(str(out))
+            if ok:
+                log("Building the match video")
+                cmd = [str(SCRIPTS / "build_match.py")] + outs
+                if len(outs) > 1:
+                    cmd += ["--combined-dir", str(EDITED / safe_name(m["title"]))]
+                if run_cmd(cmd) != 0:
+                    ok = False
+            q = load_queue()
+            m = find_match(q, mid)
+            m["state"], m["message"] = ("done", "Finished " + time.strftime("%Y-%m-%d %H:%M")) if ok else ("error", "See the log")
+            save_queue(q)
+            notify("Match video", f"{m['title']}: {'done' if ok else 'failed'}")
+    finally:
+        with LOCK:
+            PROGRESS.update(running=False, current="")
+        log("All done")
+
+
+# ---------------------------------------------------------------- folder picker
+def pick_folder():
+    r = subprocess.run(["osascript", "-e", 'POSIX path of (choose folder with prompt "Choose a folder of clips")'],
+                       capture_output=True, text=True)
+    return r.stdout.strip().rstrip("/") if r.returncode == 0 else ""
+
+
+# ---------------------------------------------------------------- http
+class Handler(BaseHTTPRequestHandler):
+    server_version = "matchapp"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    # -- helpers
+    def _origin_ok(self):
+        origin = self.headers.get("Origin", "")
+        return origin.startswith("chrome-extension://") or origin.startswith("http://127.0.0.1")
+
+    def _send(self, code, body, ctype="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        origin = self.headers.get("Origin", "")
+        if origin.startswith("chrome-extension://"):
+            self.send_header("Access-Control-Allow-Origin", origin)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _host_ok(self):
+        """Accept only the exact host names 127.0.0.1 and localhost (blocks DNS rebinding)."""
+        host = self.headers.get("Host", "").rsplit(":", 1)[0].lower()
+        return host in ("127.0.0.1", "localhost")
+
+    def _auth(self):
+        if not self._host_ok():
+            return False
+        tok = self.headers.get("X-Token") or parse_qs(urlparse(self.path).query).get("t", [""])[0]
+        return secrets.compare_digest(tok, self.server.token)
+
+    def do_OPTIONS(self):
+        origin = self.headers.get("Origin", "")
+        self.send_response(204)
+        if origin.startswith("chrome-extension://"):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Token")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.end_headers()
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if (path in ("/", "/index.html") or path.startswith("/ui/")) and not self._host_ok():
+            return self._send(403, {"error": "bad host"})
+        if path in ("/", "/index.html"):
+            html = (HERE / "ui" / "index.html").read_text().replace("__TOKEN__", self.server.token)
+            return self._send(200, html.encode(), "text/html; charset=utf-8")
+        if path.startswith("/ui/"):
+            f = (HERE / path.lstrip("/")).resolve()
+            if f.is_file() and HERE in f.parents:
+                ctype = "text/css" if f.suffix == ".css" else "application/javascript" if f.suffix == ".js" else "text/plain"
+                return self._send(200, f.read_bytes(), ctype)
+            return self._send(404, {"error": "not found"})
+        if not path.startswith("/api/"):
+            return self._send(404, {"error": "not found"})
+        if not self._auth():
+            return self._send(403, {"error": "bad token"})
+        with LOCK:
+            q = load_queue()
+            if sync_matches(q):
+                save_queue(q)
+            if path == "/api/state":
+                return self._send(200, public_state(q))
+            if path == "/api/config":
+                return self._send(200, {"shooter": CFG["shooter"]})
+        return self._send(404, {"error": "unknown call"})
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        if not self._auth():
+            return self._send(403, {"error": "bad token"})
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            return self._send(400, {"error": "bad json"})
+        try:
+            with LOCK:
+                q = load_queue()
+                sync_matches(q)
+                res = self.handle_post(path, body, q)
+                save_queue(q)
+            return self._send(200, res)
+        except KeyError as e:
+            return self._send(404, {"error": f"not found: {e}"})
+        except (ValueError, OSError) as e:
+            return self._send(400, {"error": str(e)})
+
+    def handle_post(self, path, body, q):
+        parts = path.strip("/").split("/")          # api, match, <id>, <action>
+        if path == "/api/active":
+            find_match(q, body["match"])
+            q["active"] = body["match"]
+            return {"ok": True}
+        if path == "/api/status":
+            CAPTURE.update(text=str(body.get("text", ""))[:300], kind=str(body.get("kind", "info"))[:10], at=time.time())
+            return {"ok": True}
+        if path == "/api/match/data":
+            m = find_match(q, body["match"])
+            save_match_data(q, m, body)
+            return {"ok": True, "message": m["message"]}
+        if len(parts) == 4 and parts[1] == "match":
+            m = find_match(q, parts[2])
+            act = parts[3]
+            if act == "skip":
+                m["state"] = "skipped"
+            elif act == "unskip":
+                m["state"] = "ready" if all(has_data(f) for f in m["folders"]) else "needs_data"
+            elif act == "title":
+                m["title"] = re.sub(r"[\x00-\x1f\x7f]", " ", str(body["title"]))[:150]
+            elif act == "url":
+                m["url"] = body["url"]
+            elif act == "forget":
+                # Remove the captured PractiScore data (not the clips, not the rendered videos).
+                for f in m["folders"]:
+                    d = match_data_dir(f)
+                    for pat in ("*_match_def.json", "*_match_scores.json", "*.webloc", "results.json"):
+                        for old in d.glob(pat):
+                            old.unlink()
+                m["state"], m["url"], m["message"] = "needs_data", "", "Data removed. Capture it again."
+                if q.get("active") == m["id"]:
+                    q["active"] = ""
+            elif act == "reprocess":
+                if not all(has_data(f) for f in m["folders"]):
+                    raise ValueError("This match has no data yet")
+                m["state"] = "ready"
+            elif act == "split":
+                folder = body["folder"]
+                m["folders"].remove(folder)
+                q["matches"].append({"id": f"m{q['next_id']}", "title": grouping.group_title([folder]), "folders": [folder],
+                                     "url": "", "state": "needs_data", "message": ""})
+                q["next_id"] += 1
+            else:
+                raise KeyError(act)
+            return {"ok": True}
+        if path == "/api/match/merge":
+            first = find_match(q, body["ids"][0])
+            for mid in body["ids"][1:]:
+                other = find_match(q, mid)
+                first["folders"] += other["folders"]
+                q["matches"].remove(other)
+            first["folders"].sort()
+            first["title"] = grouping.group_title(first["folders"])
+            first["state"] = "needs_data"
+            return {"ok": True}
+        if path == "/api/folder/add":
+            p = body.get("path") or (pick_folder() if body.get("pick") else "")
+            if not p:
+                return {"ok": False, "message": "No folder chosen"}
+            p = Path(p).expanduser()
+            if not p.is_dir():
+                raise ValueError(f"Not a folder: {p}")
+            if not list(p.glob("PRO_VID_*.mp4")):
+                raise ValueError("No PRO_VID_*.mp4 clips in that folder")
+            name = p.name
+            if not (BY_DATE / name).exists() and not any(a["name"] == name for a in q["adhoc"]):
+                q["adhoc"].append({"name": name, "path": str(p)})
+            if not any(name in m["folders"] for m in q["matches"]):
+                q["matches"].append({"id": f"m{q['next_id']}", "title": grouping.group_title([name]), "folders": [name],
+                                     "url": "", "state": "needs_data", "message": ""})
+                q["next_id"] += 1
+            return {"ok": True, "message": f"Added {name}"}
+        if path == "/api/process":
+            if PROGRESS["running"]:
+                raise ValueError("Processing is already running")
+            pending = [m for m in q["matches"] if m["state"] == "needs_data"]
+            if pending:
+                raise ValueError(f"{len(pending)} match(es) still need data or SKIP")
+            for m in q["matches"]:
+                if m["state"] == "ready":
+                    m["process"] = True
+            threading.Thread(target=process_all, args=(bool(body.get("force")),), daemon=True).start()
+            return {"ok": True}
+        raise KeyError(path)
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8765)
+    a = ap.parse_args()
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    if not TOKEN_FILE.exists():
+        TOKEN_FILE.write_text(secrets.token_urlsafe(24))
+        TOKEN_FILE.chmod(0o600)
+    srv = Server(("127.0.0.1", a.port), Handler)
+    srv.token = TOKEN_FILE.read_text().strip()
+    print(f"Match app on http://127.0.0.1:{a.port}/", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

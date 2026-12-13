@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Match Video Helper",
+  "version": "1.0",
+  "description": "Reads your match data from PractiScore and sends it to the local Match videos app. Tiles the two windows.",
+  "permissions": ["tabs", "scripting", "storage", "sidePanel"],
+  "host_permissions": ["https://practiscore.com/*", "https://*.practiscore.com/*", "http://127.0.0.1/*", "http://localhost/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Match videos" },
+  "side_panel": { "default_path": "sidepanel.html" }
+}

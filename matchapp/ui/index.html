@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Match videos</title>
+<meta name="matchapp-token" content="__TOKEN__">
+<link rel="stylesheet" href="/ui/style.css?t=__TOKEN__">
+</head>
+<body>
+<header>
+  <h1>Match videos</h1>
+  <div class="spacer"></div>
+  <button id="addFolder">Add folder&hellip;</button>
+</header>
+<main>
+  <div id="banner"></div>
+  <section>
+    <h2>To do</h2>
+    <p class="hint" id="todoHint"></p>
+    <div id="todo"></div>
+  </section>
+  <section>
+    <h2>Handled</h2>
+    <div id="handled"></div>
+  </section>
+</main>
+<footer>
+  <div id="progress"><span id="progressTitle">Idle</span><pre id="log"></pre></div>
+  <div class="bar">
+    <label><input type="checkbox" id="force"> Render everything again</label>
+    <button id="process" class="primary" disabled>Process</button>
+  </div>
+</footer>
+<script src="/ui/app.js?t=__TOKEN__"></script>
+</body>
+</html>
