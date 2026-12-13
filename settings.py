@@ -16,7 +16,7 @@ DEFAULTS = {
     },
     "matching": {
         "camera_time_zone": "America/Los_Angeles", "whisper_model": "small.en",
-        "max_time_gap_s": 720, "close_time_gap_s": 30, "min_audio_score": 3.0,
+        "clock_offset_hours": None, "max_time_gap_s": 720, "close_time_gap_s": 30, "min_audio_score": 3.0,
         "end_call_prompt": "If you are finished, unload and show clear. Standby. Range is clear.",
     },
     "timing": {

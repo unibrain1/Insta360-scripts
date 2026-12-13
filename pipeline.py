@@ -343,7 +343,31 @@ def write_json(path, obj):
 
 
 # ---------------------------------------------------------------- analysis
-def analyze_clip(model_getter, src, stages, ov, cache):
+def estimate_clock_offset(paths, stages, max_hours=3):
+    """Find a whole-hour error of the camera clock. Return the hours to add to the clip times.
+
+    A clip lies in the right place when a score of yours was saved while it ran. Try each whole
+    hour and keep the one that places the most clips. Hour 0 wins ties.
+    """
+    spans = []
+    for p in paths:
+        try:
+            spans.append((clip_start_utc(p), probe_duration(p)))
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            continue
+
+    def fits(k):
+        n = 0
+        for start, length in spans:
+            lo = start + dt.timedelta(hours=k, seconds=-60)
+            hi = start + dt.timedelta(hours=k, seconds=length + 60)
+            n += any(lo <= s["at"] <= hi for s in stages)
+        return n
+    best = max(range(-max_hours, max_hours + 1), key=lambda k: (fits(k), -abs(k)))
+    return best if fits(best) > fits(0) else 0
+
+
+def analyze_clip(model_getter, src, stages, ov, cache, offset_s=0.0):
     """Find the beep, the stage and the end of one clip. Return a dict.
 
     ov holds your changes for this clip (skip, stage, beep, start, end, start_pad, end_pad).
@@ -365,7 +389,7 @@ def analyze_clip(model_getter, src, stages, ov, cache):
             a["status"] = "no beep"
             return a
         beep, rec, gap, score, note = match_beep_stage(
-            stages, beeps, clip_start_utc(src), x,
+            stages, beeps, clip_start_utc(src) + dt.timedelta(seconds=offset_s), x,
             forced_stage=ov.get("stage"), forced_beep=forced_beep)
         a["note"] = note
         if rec is None:
@@ -480,12 +504,19 @@ def run_folder(input_dir, out_dir, match_data=None, orientations=ORIENTATIONS, p
             model_holder["m"] = whisper.load_model(CFG["matching"]["whisper_model"])
         return model_holder["m"]
 
+    offset_h = overrides.get("_folder", {}).get("clock_offset_hours", CFG["matching"].get("clock_offset_hours"))
+    if offset_h is None:
+        offset_h = estimate_clock_offset(paths, stages)
+        if offset_h:
+            progress(f"The camera clock is {abs(offset_h)} hour(s) {'behind' if offset_h > 0 else 'ahead'}. Clip times are corrected.")
+    state["clock_offset_h"] = offset_h
+
     for p in paths:  # pass 1: analysis
         c = clips.setdefault(p.name, {})
         c.update(src=str(p), recorded=re.search(r"\d{8}_\d{6}", p.name).group(0), fp=fingerprint(p))
         progress(f"Analyzing {p.name}")
         try:
-            c["analysis"] = analyze_clip(model_getter, p, stages, overrides.get(p.name, {}), cache)
+            c["analysis"] = analyze_clip(model_getter, p, stages, overrides.get(p.name, {}), cache, offset_h * 3600.0)
         except Exception as e:  # keep going with the other clips
             c["analysis"] = {"status": f"error: {e}"}
         progress(f"  {p.name}: {c['analysis'].get('status')}")
