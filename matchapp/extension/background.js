@@ -37,7 +37,12 @@ async function setStatus(text, kind = "info") {
 async function pageFetchData(id) {
   const tok = document.querySelector('meta[name="csrf-token"]');
   const r = await fetch("/results/report_data/" + id, { method: "POST", headers: { "X-CSRF-TOKEN": tok ? tok.content : "" } });
-  if (!r.ok) return { error: "PractiScore answered " + r.status + ". Open the match results page and sign in first." };
+  if (!r.ok) {
+    if (/just a moment/i.test(document.title) || r.status === 403) {
+      return { error: "PractiScore shows its bot check (or you are signed out). Finish the check and sign in in the PractiScore tab. Then press Capture again." };
+    }
+    return { error: "PractiScore answered " + r.status + ". Open the match results page and sign in first." };
+  }
   const j = await r.json();
   return { match_def: j.matchDefinition, match_scores: j.matchScores };
 }
