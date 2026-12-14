@@ -16,6 +16,8 @@ Commands:
   A multi-day match is posted from the app (it knows the folders of the match).
 """
 import base64
+import csv
+import datetime as dt
 import hashlib
 import http.client
 import http.server
@@ -30,6 +32,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+import zoneinfo
 from pathlib import Path
 
 import settings
@@ -275,15 +278,32 @@ def make_title(match_title):
     return f"{y}-{mo}-{d} {name}" if not y2 else f"{y} {name}"
 
 
-def recording_date(match_title):
-    """The last date of the match, as a YouTube recording date. None when the title has no date."""
+def recording_date(match_title, folders=None):
+    """The recording time: the start of the last stage video of the match (UTC). Without the data, noon UTC on the last date of the title."""
+    last = None
+    for f in (folders or [])[-1:]:
+        try:
+            tz = zoneinfo.ZoneInfo(CFG["matching"]["camera_time_zone"])
+            md = EDITED / f / "match_data"
+            shift = float(json.load(open(md / "state.json")).get("clock_offset_s") or 0)
+            for row in csv.DictReader(open(md / "cut_log.csv")):
+                if not row["status"].startswith("ok"):
+                    continue
+                m = re.search(r"(\d{8})_(\d{6})", row["clip"])
+                t = dt.datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S").replace(tzinfo=tz)
+                t = t.astimezone(dt.timezone.utc) + dt.timedelta(seconds=shift + float(row["start"] or 0))
+                last = t if last is None or t > last else last
+        except (OSError, ValueError, KeyError, AttributeError):
+            last = None
+    if last:
+        return last.strftime("%Y-%m-%dT%H:%M:%SZ")
     dates = re.findall(r"\d{4}-\d\d-\d\d", match_title)
-    return f"{dates[-1]}T00:00:00Z" if dates else None
+    return f"{dates[-1]}T12:00:00Z" if dates else None
 
 
-def set_recording_date(video_id, match_title):
+def set_recording_date(video_id, match_title, folders=None):
     """Set the recording date of a video that is already on YouTube."""
-    rd = recording_date(match_title)
+    rd = recording_date(match_title, folders)
     if rd:
         _api("PUT", "videos", {"part": "recordingDetails"}, {"id": video_id, "recordingDetails": {"recordingDate": rd}})
     return rd
@@ -341,7 +361,7 @@ def post_match(match_title, folders, url, safe_name, progress=None, stop=None, l
     log(f"YouTube: uploading {md['video'].name} as \"{md['title']}\" ({Y['privacy']})")
     snippet = {"title": md["title"], "description": md["description"], "categoryId": str(Y["category_id"])}
     status = {"privacyStatus": Y["privacy"], "selfDeclaredMadeForKids": False}
-    vid = upload_file(md["video"], snippet, status, progress, stop, recording_date(match_title))
+    vid = upload_file(md["video"], snippet, status, progress, stop, recording_date(match_title, folders))
     rec = {"id": vid, "url": f"https://youtu.be/{vid}", "studio": f"https://studio.youtube.com/video/{vid}/edit", "privacy": Y["privacy"],
            "title": md["title"], "at": time.strftime("%Y-%m-%d %H:%M")}
     if Y.get("playlist"):
