@@ -572,6 +572,11 @@ EXT_ORIGIN = extension_origin()
 UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 
 
+def _live(ov):
+    """The overrides that change a video: a zero shift changes nothing."""
+    return {k: v for k, v in ov.items() if v not in (0, 0.0, None, False, "")}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "matchapp"
 
@@ -766,6 +771,7 @@ class Handler(BaseHTTPRequestHandler):
             clip = body["clip"]
             if "/" in clip or not clip.endswith(".mp4"):
                 raise ValueError("bad clip name")
+            before = review.read_overrides(EDITED, body["folder"]).get(clip, {})
             cur = review.apply_changes(EDITED, body["folder"], clip, body["changes"])
             pend = m.setdefault("pending", [])
             if set(body["changes"]) <= {"not_stage", "note"}:
@@ -777,8 +783,13 @@ class Handler(BaseHTTPRequestHandler):
                               "tool_note": a.get("note"), "clip_length": a.get("clip_length") or _raw_length(body["folder"], clip), "clock_shift_s": st.get("clock_offset_s")})
             else:
                 key = f"{body['folder']}|{clip}"
+                base = m.setdefault("pending_base", {})
                 if key not in pend:
                     pend.append(key)
+                    base[key] = before      # the overrides of the last render
+                elif _live(cur) == _live(base.get(key, {})):
+                    pend.remove(key)        # undone: the clip is as it was at the last render
+                    base.pop(key, None)
             return {"ok": True, "overrides": cur, "text": review.describe(cur), "pending": len(pend)}
         if path == "/api/review/apply":
             m = find_match(q, body["match"])

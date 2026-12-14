@@ -21,7 +21,7 @@ def _col(name):
 
 def _scale(w, h):
     """Size factor from the 1920x1080 design. Vertical video is narrower, so it is bigger."""
-    return w / 1920 if w >= h else w / 1080 * 0.7
+    return w / 1920 if w >= h else w / 1080 * 0.9
 
 
 def clean_match_name(name):
@@ -48,6 +48,13 @@ def entry_text(template_key, division, entry):
         return T[template_key].format(division=division, place=place, total=total, percent=pct)
     place, pct, total = entry
     return T[template_key].format(division=division, place=place, total=total, percent=f"{pct:.2f}")
+
+
+def _fit(d, lines, size, max_w):
+    """A font of this size, made smaller when the longest line is wider than max_w."""
+    f = _font(size)
+    widest = max(d.textlength(t, font=f) for t in lines)
+    return _font(size * max_w / widest) if widest > max_w else f
 
 
 def _centered(d, w, y, text, font, fill):
@@ -88,7 +95,7 @@ def stage_card(w, h, stage, name, time_s, division, div_entry, all_entry):
     img = Image.new("RGBA", (w, h), (0, 0, 0, int(C["dim_alpha"])))
     d = ImageDraw.Draw(img)
     u = _scale(w, h)
-    pw, ph = int(1400 * u), int(560 * u)
+    pw, ph = min(int(1400 * u), w - 80), int(560 * u)
     x0, y0 = (w - pw) // 2, (h - ph) // 2
     d.rounded_rectangle((x0, y0, x0 + pw, y0 + ph), int(36 * u), fill=_col("panel_color"))
     y = y0 + 36 * u
@@ -102,8 +109,10 @@ def stage_card(w, h, stage, name, time_s, division, div_entry, all_entry):
     y += 14 * u
     f = _font(52 * u)
     if div_entry is not None or all_entry is not None:
-        y = _centered(d, w, y, entry_text("division", division, div_entry), f, _col("text_color"))
-        _centered(d, w, y, entry_text("overall", division, all_entry), f, _col("text_color"))
+        lines = [entry_text("division", division, div_entry), entry_text("overall", division, all_entry)]
+        f = _fit(d, lines, 52 * u, pw - 60)
+        y = _centered(d, w, y, lines[0], f, _col("text_color"))
+        _centered(d, w, y, lines[1], f, _col("text_color"))
     return img
 
 
@@ -132,9 +141,10 @@ def closing_card(w, h, division, div_entry, all_entry, shooter):
     y = h / 2 - 260 * u
     y = _centered(d, w, y, T["closing_title"], _font(96 * u), _col("title_color"))
     y += 40 * u
-    f = _font(64 * u)
-    y = _centered(d, w, y, entry_text("division", division, div_entry), f, _col("highlight_color"))
-    y = _centered(d, w, y, entry_text("overall", division, all_entry), f, _col("highlight_color"))
+    lines = [entry_text("division", division, div_entry), entry_text("overall", division, all_entry)]
+    f = _fit(d, lines, 64 * u, w - 100)
+    for ln in lines:
+        y = _centered(d, w, y, ln, f, _col("highlight_color"))
     y += 40 * u
     _centered(d, w, y, shooter, _font(48 * u), _col("muted_color"))
     return img
