@@ -92,7 +92,7 @@ def dates_of(day_dirs):
     return min(ds) if ds else "", max(ds) if ds else ""
 
 
-def build(day_dirs, dest_dir, orient, info, label=""):
+def build(day_dirs, dest_dir, orient, info, label="", closing=True):
     w, h = V[orient]["width"], V[orient]["height"]
     stages = stage_list(day_dirs, orient)
     if not stages:
@@ -113,10 +113,11 @@ def build(day_dirs, dest_dir, orient, info, label=""):
             out = tmp / f"p{i:03d}.mp4"
             stage_segment(f, out)
             parts.append(out)
-        cards.closing_card(w, h, division, m.get("division"), m.get("overall"), shooter) \
-            .convert("RGB").save(tmp / "close.png")
-        card_segment(tmp / "close.png", T["closing_card_s"], tmp / "p999.mp4")
-        parts.append(tmp / "p999.mp4")
+        if closing:   # a day video of a multi-day match has no closing card: only the combined video has it
+            cards.closing_card(w, h, division, m.get("division"), m.get("overall"), shooter) \
+                .convert("RGB").save(tmp / "close.png")
+            card_segment(tmp / "close.png", T["closing_card_s"], tmp / "p999.mp4")
+            parts.append(tmp / "p999.mp4")
         listing = tmp / "list.txt"
         listing.write_text("".join(f"file '{p}'\n" for p in parts))
         dest = Path(dest_dir) / f"Match - {orient}.mp4"
@@ -143,7 +144,7 @@ def main():
     info = pipeline.load_info(files[0], match_data / "results.json")
     def one(orient):
         for d in day_dirs:
-            build([d], d, orient, info, "day: ")
+            build([d], d, orient, info, "day: ", closing=not a.combined_dir)
         if a.combined_dir:
             build(day_dirs, Path(a.combined_dir), orient, info, "combined: ")
 
