@@ -85,7 +85,16 @@
     "audio_language": "en-US",
     "hashtags": ["#uspsa"],
     "ipsc_hashtags": ["#ipsc"],
-    "division_hashtags": {"Open": ["#onlyshootopen", "#uspsaopen"]}
+    "division_hashtags": {"Open": ["#onlyshootopen", "#uspsaopen"]},
+    "ai_content": false,
+    "paid_promotion": false,
+    "_locations_help": "The place of a video. match: a word in the match title (any case). The first entry that fits is used. A match with no entry is uploaded with no place, and the app tells you.",
+    "locations": [
+      {"match": "Example Club Match", "name": "Example Rifle & Pistol Club", "lat": 0.0, "lon": 0.0},
+      {"match": "Example Club Match", "name": "Example Rifle & Pistol Club", "lat": 0.0, "lon": 0.0},
+      {"match": "Example Club Match", "name": "Example Rifle & Pistol Club", "lat": 0.0, "lon": 0.0},
+      {"match": "Example Club Match", "name": "Example Rifle & Pistol Club", "lat": 0.0, "lon": 0.0}
+    ]
   },
 
   "cards": {

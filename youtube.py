@@ -199,16 +199,17 @@ def add_to_playlist(video_id, playlist_id):
          {"snippet": {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}})
 
 
-def upload_file(path, snippet, status, progress=None, stop=None, recording=None):
+def upload_file(path, snippet, status, progress=None, stop=None, recording=None, extra=None):
     """Upload one file with the resumable protocol. Return the video id."""
     path = Path(path)
     size = path.stat().st_size
     body = {"snippet": snippet, "status": status}
     if recording:
-        body["recordingDetails"] = {"recordingDate": recording}
+        body["recordingDetails"] = recording
+    body.update(extra or {})
     meta = json.dumps(body).encode()
     conn = http.client.HTTPSConnection("www.googleapis.com", timeout=120)
-    conn.request("POST", "/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status,recordingDetails", meta, {
+    conn.request("POST", "/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status,recordingDetails,paidProductPlacementDetails", meta, {
         "Authorization": f"Bearer {access_token()}", "Content-Type": "application/json; charset=UTF-8",
         "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": "video/mp4"})
     r = conn.getresponse()
@@ -313,11 +314,40 @@ def recording_date(match_title, folders=None):
     return f"{dates[-1]}T12:00:00Z" if dates else None
 
 
-def set_recording_date(video_id, match_title, folders=None):
-    """Set the recording date of a video that is already on YouTube."""
-    rd = recording_date(match_title, folders)
+def location_for(match_title):
+    """The first entry of the locations table that fits the match title. None when there is none."""
+    low = match_title.lower()
+    for e in Y["locations"]:
+        if e["match"].lower() in low:
+            return e
+    return None
+
+
+def recording_details(match_title, folders=None):
+    """The recordingDetails of a video: the date and, when the table has one, the place."""
+    rd = {}
+    date = recording_date(match_title, folders)
+    if date:
+        rd["recordingDate"] = date
+    loc = location_for(match_title)
+    if loc:
+        rd["locationDescription"] = loc["name"]
+        rd["location"] = {"latitude": loc["lat"], "longitude": loc["lon"]}
+    return rd
+
+
+def update_details(video_id, match_title, folders=None):
+    """Set the recording details, the AI disclosure and the paid promotion of a video that is already on YouTube."""
+    rd = recording_details(match_title, folders)
     if rd:
-        _api("PUT", "videos", {"part": "recordingDetails"}, {"id": video_id, "recordingDetails": {"recordingDate": rd}})
+        _api("PUT", "videos", {"part": "recordingDetails"}, {"id": video_id, "recordingDetails": rd})
+    # A status update replaces the whole status, so send the old values back.
+    st = _api("GET", "videos", {"part": "status", "id": video_id})["items"][0]["status"]
+    keep = {k: st[k] for k in ("privacyStatus", "license", "embeddable", "publicStatsViewable", "selfDeclaredMadeForKids", "publishAt") if k in st}
+    keep["containsSyntheticMedia"] = bool(Y["ai_content"])
+    _api("PUT", "videos", {"part": "status"}, {"id": video_id, "status": keep})
+    _api("PUT", "videos", {"part": "paidProductPlacementDetails"},
+         {"id": video_id, "paidProductPlacementDetails": {"hasPaidProductPlacement": bool(Y["paid_promotion"])}})
     return rd
 
 
@@ -373,8 +403,9 @@ def post_match(match_title, folders, url, safe_name, progress=None, stop=None, l
     log(f"YouTube: uploading {md['video'].name} as \"{md['title']}\" ({Y['privacy']})")
     snippet = {"title": md["title"], "description": md["description"], "categoryId": str(Y["category_id"]),
                "defaultLanguage": Y["language"], "defaultAudioLanguage": Y["audio_language"]}
-    status = {"privacyStatus": Y["privacy"], "selfDeclaredMadeForKids": False}
-    vid = upload_file(md["video"], snippet, status, progress, stop, recording_date(match_title, folders))
+    status = {"privacyStatus": Y["privacy"], "selfDeclaredMadeForKids": False, "containsSyntheticMedia": bool(Y["ai_content"])}
+    vid = upload_file(md["video"], snippet, status, progress, stop, recording_details(match_title, folders),
+                      {"paidProductPlacementDetails": {"hasPaidProductPlacement": bool(Y["paid_promotion"])}})
     rec = {"id": vid, "url": f"https://youtu.be/{vid}", "studio": f"https://studio.youtube.com/video/{vid}/edit", "privacy": Y["privacy"],
            "title": md["title"], "at": time.strftime("%Y-%m-%d %H:%M")}
     if Y.get("playlist"):
@@ -387,6 +418,9 @@ def post_match(match_title, folders, url, safe_name, progress=None, stop=None, l
                 rec["warning"] = f"Playlist \"{Y['playlist']}\" was not found. Add the video by hand."
         except YouTubeError as e:
             rec["warning"] = f"Playlist not set: {e}"
+    if not location_for(match_title):
+        note = "No place in the locations table for this match. Add it to config.json (youtube, locations)."
+        rec["warning"] = (rec.get("warning", "") + " " + note).strip()
     log(f"YouTube: done {rec['url']}" + (f" ({rec['warning']})" if rec.get("warning") else ""))
     return rec
 
