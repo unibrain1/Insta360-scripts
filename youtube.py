@@ -279,24 +279,26 @@ def make_title(match_title):
 
 
 def recording_date(match_title, folders=None):
-    """The recording time: the start of the last stage video of the match (UTC). Without the data, noon UTC on the last date of the title."""
+    """The recording date: the local day of the last stage video of the match, else the last date of the title.
+
+    YouTube keeps the date only. It drops the time and reads the value as UTC. So the value is noon UTC
+    of the local day. A time near midnight would move to the next day.
+    """
     last = None
     for f in (folders or [])[-1:]:
         try:
             tz = zoneinfo.ZoneInfo(CFG["matching"]["camera_time_zone"])
             md = EDITED / f / "match_data"
-            shift = float(json.load(open(md / "state.json")).get("clock_offset_s") or 0)
             for row in csv.DictReader(open(md / "cut_log.csv")):
                 if not row["status"].startswith("ok"):
                     continue
                 m = re.search(r"(\d{8})_(\d{6})", row["clip"])
                 t = dt.datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S").replace(tzinfo=tz)
-                t = t.astimezone(dt.timezone.utc) + dt.timedelta(seconds=shift + float(row["start"] or 0))
                 last = t if last is None or t > last else last
         except (OSError, ValueError, KeyError, AttributeError):
             last = None
     if last:
-        return last.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return last.strftime("%Y-%m-%dT12:00:00Z")
     dates = re.findall(r"\d{4}-\d\d-\d\d", match_title)
     return f"{dates[-1]}T12:00:00Z" if dates else None
 
