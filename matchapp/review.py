@@ -256,13 +256,16 @@ def make_proxy(app_dir, raw, folder, clip, jobs=8):
     return dst
 
 
-def suggest_stage(raw, approx, stages, clock_shift_s, used_stages, window_s=4.0):
+def suggest_stage(raw, approx, stages, clock_shift_s, used_stages, between=None, window_s=4.0):
     """Given an approximate beep time (seconds into the raw clip), suggest the stage and the exact beep.
 
     stages: the stage records of your scores (stage, time, shots, at).
+    between: (earlier, later): the saved times of the stages of the clip before and the clip after this one,
+        or None. Clips are shot in the order the scores are saved, so this clip should lie between them.
     For each stage find the beep time near approx where the loud sounds fit its shot times best.
-    A beep tone near approx is preferred. Return a list of candidates, best first.
+    A beep tone near approx is preferred. Stages that fit the order and have no video come first.
     """
+    import datetime
     with tempfile.TemporaryDirectory() as tmp:
         wav = Path(tmp) / "a.wav"
         pipeline.extract_audio(raw, wav)
@@ -271,24 +274,25 @@ def suggest_stage(raw, approx, stages, clock_shift_s, used_stages, window_s=4.0)
     env, step = pipeline.onset_envelope(x)
     tones = [b for b in pipeline.find_beeps(x) if abs(b - approx) <= 8.0]
     tone = min(tones, key=lambda b: abs(b - approx)) if tones else None
-    start_utc = pipeline.clip_start_utc(raw) + __import__("datetime").timedelta(seconds=clock_shift_s)
+    start_utc = pipeline.clip_start_utc(raw) + datetime.timedelta(seconds=clock_shift_s)
+    lo, hi = between if between else (None, None)
     out = []
     for rec in stages:
         if not rec["shots"]:
             continue                                   # no shot times: the audio cannot confirm a stage
         if tone is not None:
-            grid = [tone]
+            score, beep = pipeline.best_audio_score(env, step, tone, rec["shots"], span=0.3)
         else:
-            grid = [approx + d for d in (i * 0.05 for i in range(int(-window_s / 0.05), int(window_s / 0.05) + 1)) if approx + d > 0]
-        best = max(((pipeline.audio_score(env, step, b, rec["shots"]), b) for b in grid), key=lambda t: t[0])
-        score, beep = best
+            grid = [approx + i * 0.05 for i in range(int(-window_s / 0.05), int(window_s / 0.05) + 1) if approx + i * 0.05 > 0]
+            score, beep = max(((pipeline.audio_score(env, step, b, rec["shots"]), b) for b in grid), key=lambda t: t[0])
         ends = beep + rec["time"]
-        gap = (rec["at"] - (start_utc + __import__("datetime").timedelta(seconds=beep + rec["time"]))).total_seconds()
-        out.append({"stage": rec["stage"], "audio": round(score, 1), "beep": round(beep, 2), "ends": round(ends, 1),
+        gap = (rec["at"] - (start_utc + datetime.timedelta(seconds=beep + rec["time"]))).total_seconds()
+        in_seq = (lo is None or rec["at"] > lo) and (hi is None or rec["at"] < hi)
+        out.append({"stage": rec["stage"], "audio": round(float(score), 1), "beep": round(float(beep), 2), "ends": round(ends, 1),
                     "fits": ends <= length + 0.5, "gap_min": round(gap / 60, 1), "has_video": rec["stage"] in used_stages,
-                    "tone": tone is not None})
-    # A stage scored far from the clip time (another day) comes after the stages of the same time.
-    out.sort(key=lambda c: (c["fits"], abs(c["gap_min"]) < 240, c["audio"]), reverse=True)
+                    "in_sequence": bool(in_seq), "tone": tone is not None})
+    # The clips are shot in the order the scores are saved. A stage that fits the order and has no video comes first.
+    out.sort(key=lambda c: (c["fits"], c["in_sequence"] if between else True, not c["has_video"], abs(c["gap_min"]) < 240, c["audio"]), reverse=True)
     runs = sorted(rec["time"] for rec in stages if rec["shots"])
-    return {"candidates": out[:4], "clip_length": round(length, 1), "tone": tone,
+    return {"candidates": out[:4], "clip_length": round(length, 1), "tone": tone, "ordered": bool(between),
             "fits_any": any(c["fits"] for c in out), "run_range": [runs[0], runs[-1]] if runs else None}

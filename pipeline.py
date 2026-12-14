@@ -121,6 +121,22 @@ def onset_envelope(x):
     return e, n / SR
 
 
+def best_audio_score(e, step, beep, shots, span=0.25):
+    """The audio score of a beep time, tried a little earlier and later. Return (score, beep time).
+
+    The beep tone is found within about 0.1 s, but the sound fit is sharp: a shift of 0.1 s can change it a lot.
+    """
+    best = (audio_score(e, step, beep, shots), beep)
+    for i in range(-int(span / 0.05), int(span / 0.05) + 1):
+        b = beep + i * 0.05
+        if b <= 0 or i == 0:
+            continue
+        s = audio_score(e, step, b, shots)
+        if s > best[0]:
+            best = (s, b)
+    return best
+
+
 def audio_score(e, step, beep, shots):
     """How well loud onsets fit beep + shot times. About 1.5 to 2.5 is chance."""
     vals = []
@@ -212,7 +228,11 @@ def match_beep_stage(stages, beeps, clip_start, x, forced_stage=None, forced_bee
                     (near is None or abs(gap) < abs(near[0])):
                 near = (gap, rec)
         if near:
-            cands.append((audio_score(e, step, b, near[1]["shots"]), -abs(near[0]), b, near[1], near[0]))
+            if forced_beep is not None:
+                score, b2 = audio_score(e, step, b, near[1]["shots"]), b       # your beep time is used as it is
+            else:
+                score, b2 = best_audio_score(e, step, b, near[1]["shots"])
+            cands.append((score, -abs(near[0]), b2, near[1], near[0]))
     note = "; ".join(f"beep {c[2]:.1f} stage {c[3]['stage']} gap {c[4]:.0f}s audio {c[0]:.1f}" for c in cands)
     if cands:
         score, _, b, rec, gap = max(cands, key=lambda c: (c[0], c[1]))
@@ -442,7 +462,14 @@ def analyze_clip(model_getter, src, stages, ov, cache, offset_s=0.0):
         if ov.get("end") is not None:
             end, tail = float(ov["end"]), " (end set by you)"
         else:
-            key = f"{fingerprint(src)}@{start:.2f}"
+            fp = fingerprint(src)
+            key = f"{fp}@{start:.2f}"
+            if key not in cache:
+                # The end call does not depend on the exact start. Reuse a saved result for a start within 3 s.
+                for k in cache:
+                    if k.startswith(fp + "@") and abs(float(k.split("@")[1]) - start) < 3.0:
+                        key = k
+                        break
             if key not in cache:
                 wav2 = Path(tmp) / "b.wav"
                 extract_audio(src, wav2, start)

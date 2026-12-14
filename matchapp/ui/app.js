@@ -228,11 +228,12 @@ function otherRow(folder, c) {
         result.append(el("div", { class: "warn" }, `None of your stages fits in this clip. The clip is ${mmss(r.clip_length)} long, and your runs take ${r.run_range[0]} to ${r.run_range[1]} s. It is probably not a stage run.`));
         return;
       }
+      if (r.ordered) result.append(el("div", { class: "meta" }, `Your clips before and after this one are ${r.between[0] ? "Stage " + r.between[0] : "none"} and ${r.between[1] ? "Stage " + r.between[1] : "none"}. Clips are shot in the order the scores are saved, so stages in that order come first.`));
       r.candidates.forEach((s, i) => {
         const strength = s.audio >= 6 ? "strong" : s.audio >= 4 ? "fair" : "weak";
         result.append(el("div", { class: "proposal" },
           el("div", {}, el("b", {}, `${i === 0 ? "Best: " : ""}Stage ${s.stage}`), ` · sound fit ${s.audio} (${strength}) · beep ${s.beep} s · your run ends at ${s.ends} s`,
-            el("div", { class: "meta" }, `${r.tone ? "A beep tone was found near your time. " : "No beep tone near your time: the beep time is from the sound fit. "}Score saved ${Math.abs(s.gap_min)} min ${s.gap_min < 0 ? "before" : "after"} the clip run${s.has_video ? ". This stage already has a video." : "."}${s.fits ? "" : " The run would end after the clip ends."}`)),
+            el("div", { class: "meta" }, `${r.ordered ? (s.in_sequence ? "Fits the order of your clips. " : "Does not fit the order of your clips. ") : ""}${r.tone ? "A beep tone was found near your time. " : "No beep tone near your time: the beep time is from the sound fit. "}Score saved ${Math.abs(s.gap_min)} min ${s.gap_min < 0 ? "before" : "after"} the clip run${s.has_video ? ". This stage already has a video." : "."}${s.fits ? "" : " The run would end after the clip ends."}`)),
           el("button", { class: (i === 0 ? "primary " : "") + "small", onclick: () => change(folder, c.clip, { stage: s.stage, beep: s.beep }) }, "Use")));
       });
     } catch (e) { result.replaceChildren(el("div", { class: "warn" }, e.message)); }
@@ -240,7 +241,9 @@ function otherRow(folder, c) {
   };
   const stageIn = el("input", { type: "number", min: 1, max: 99, class: "num", placeholder: "Stage" });
   const noteIn = el("input", { type: "text", class: "fix", placeholder: "Note, for example: camera left on, not a run", value: c.note || "" });
-  const head = el("div", {}, el("b", {}, camTime(c.recorded) || c.clip), " ", el("span", { class: "meta" }, `${mmss(c.raw_length)} long · ${c.clip.replace(/^PRO_VID_/, "").replace(/\.mp4$/, "")}`),
+  const day = (/^(\d{4}-\d{2}-\d{2})/.exec(folder) || [])[1];
+  const dayText = day ? new Date(day + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }) + ", " : "";
+  const head = el("div", {}, el("b", {}, dayText + (camTime(c.recorded) || c.clip)), " ", el("span", { class: "meta" }, `${mmss(c.raw_length)} long · ${c.clip.replace(/^PRO_VID_/, "").replace(/\.mp4$/, "")}`),
     confirmed ? el("span", { class: "chip ready" }, "confirmed: not a stage run") : "");
   const body = confirmed
     ? [el("div", { class: "meta" }, c.note ? `Your note: ${c.note}` : "No note."),
@@ -291,19 +294,21 @@ function renderReview() {
   if (running || d.state === "done") fin.disabled = true;
   box.append(el("div", { class: "reviewbar" }, el("button", { onclick: closeReview }, "← Back"), el("b", {}, "Review: " + d.title), el("div", { class: "spacer" }), apply, fin));
   box.append(el("p", { class: "hint" }, "Play a clip, then fix it. Changes wait until you press Apply. Apply renders only the clips that changed. When the clips look right, press Finalize: it makes the vertical videos and the match videos."));
+  // All clips that are not used, from every day, in one collapsed section at the top.
+  const unused = d.folders.flatMap(f => f.other.map(c => ({ folder: f.name, c })));
+  if (unused.length) {
+    const rows = unused.map(u => otherRow(u.folder, u.c));
+    const confirmedN = unused.filter(u => u.c.not_stage).length;
+    const det = el("details", { class: "unused" }, el("summary", {}, `Not used (${unused.length}): no beep, or no matching stage${confirmedN ? ` · ${confirmedN} confirmed not a stage run` : ""}`));
+    rows.forEach(r => det.append(r));
+    if (REVIEW.openOther._all) det.open = true;
+    det.addEventListener("toggle", () => { REVIEW.openOther._all = det.open; });
+    box.append(det);
+  }
   for (const f of d.folders) {
     if (d.folders.length > 1) box.append(el("h2", {}, f.name));
     f.used.forEach(c => box.append(clipRow(f.name, c)));
     if (!f.used.length) box.append(el("p", { class: "hint" }, "No stage videos in this folder."));
-    if (f.other.length) {
-      const rows = f.other.map(c => otherRow(f.name, c));
-      const confirmedN = f.other.filter(c => c.not_stage).length;
-      const det = el("details", {}, el("summary", {}, `Not used (${f.other.length}): no beep, or no matching stage${confirmedN ? ` · ${confirmedN} confirmed not a stage run` : ""}`));
-      rows.forEach(r => det.append(r));
-      if (REVIEW.openOther[f.name]) { det.open = true; }
-      det.addEventListener("toggle", () => { REVIEW.openOther[f.name] = det.open; });
-      box.append(det);
-    }
   }
 }
 

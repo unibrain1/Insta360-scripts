@@ -651,7 +651,18 @@ class Handler(BaseHTTPRequestHandler):
                 state = pipeline.read_json(meta / "state.json", {})
                 used = {c["analysis"]["stage"] for n, c in state.get("clips", {}).items()
                         if n != clip and c.get("analysis", {}).get("status", "").startswith("ok")}
-                res = review.suggest_stage(raw_dir / clip, float(body["beep"]), stages, float(state.get("clock_offset_s", 0) or 0), used)
+                # The clips before and after this one (by camera time) that have a stage: this clip lies between them.
+                by_stage = {r_["stage"]: r_ for r_ in stages}
+                ok = sorted((c.get("recorded", ""), c["analysis"]["stage"]) for n, c in state.get("clips", {}).items()
+                            if n != clip and c.get("analysis", {}).get("status", "").startswith("ok") and c["analysis"].get("stage") in by_stage)
+                mine = state.get("clips", {}).get(clip, {}).get("recorded", "")
+                before = [st_ for rec_, st_ in ok if rec_ < mine]
+                after = [st_ for rec_, st_ in ok if rec_ > mine]
+                between = None
+                if before or after:
+                    between = (by_stage[before[-1]]["at"] if before else None, by_stage[after[0]]["at"] if after else None)
+                res = review.suggest_stage(raw_dir / clip, float(body["beep"]), stages, float(state.get("clock_offset_s", 0) or 0), used, between)
+                res["between"] = [before[-1] if before else None, after[0] if after else None]
                 return self._send(200, {"ok": True, **res})
             except (KeyError, StopIteration):
                 return self._send(404, {"error": "unknown clip"})
