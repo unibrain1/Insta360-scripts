@@ -209,7 +209,7 @@ def upload_file(path, snippet, status, progress=None, stop=None, recording=None,
     body.update(extra or {})
     meta = json.dumps(body).encode()
     conn = http.client.HTTPSConnection("www.googleapis.com", timeout=120)
-    conn.request("POST", "/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status,recordingDetails,paidProductPlacementDetails", meta, {
+    conn.request("POST", "/upload/youtube/v3/videos?uploadType=resumable&notifySubscribers=false&part=snippet,status,recordingDetails,paidProductPlacementDetails", meta, {
         "Authorization": f"Bearer {access_token()}", "Content-Type": "application/json; charset=UTF-8",
         "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": "video/mp4"})
     r = conn.getresponse()
