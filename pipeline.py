@@ -405,6 +405,9 @@ def analyze_clip(model_getter, src, stages, ov, cache, offset_s=0.0):
     if ov.get("skip"):
         a["status"] = "skipped by you"
         return a
+    if ov.get("not_stage"):
+        a["status"] = "not a stage run (confirmed by you)"
+        return a
     with tempfile.TemporaryDirectory() as tmp:
         wav = Path(tmp) / "a.wav"
         extract_audio(src, wav)

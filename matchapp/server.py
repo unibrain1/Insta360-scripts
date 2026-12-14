@@ -179,10 +179,28 @@ def match_of_folder(q, folder):
     raise KeyError(folder)
 
 
+def _raw_length(folder, clip):
+    try:
+        with LOCK:
+            q = load_queue()
+        return round(pipeline.probe_duration(folder_path(q, folder) / clip), 1)
+    except Exception:
+        return None
+
+
+def learning_log(record):
+    """Keep what you decided about a clip, with what the tool saw. Used later to tune the matching."""
+    try:
+        with open(APP_DIR / "learning.jsonl", "a") as fh:
+            fh.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), **record}) + "\n")
+    except OSError:
+        pass
+
+
 def review_state(q, mid):
     m = find_match(q, mid)
     busy = m["state"] == "processing"   # the files change while the match is processed
-    folders = [{"name": f, **review.list_clips(EDITED, f, busy)} for f in m["folders"]]
+    folders = [{"name": f, **review.list_clips(EDITED, f, busy, folder_path(q, f))} for f in m["folders"]]
     return {"match": m["id"], "title": m["title"], "state": m["state"], "pending": m.get("pending", []), "folders": folders}
 
 
@@ -364,9 +382,15 @@ def save_match_data(q, m, body):
 
 # ---------------------------------------------------------------- processing
 def log(line):
+    stamped = f"{time.strftime('%H:%M:%S')} {line}"
     with LOCK:
-        PROGRESS["lines"].append(f"{time.strftime('%H:%M:%S')} {line}")
+        PROGRESS["lines"].append(stamped)
         del PROGRESS["lines"][:-300]
+    try:   # keep every line, so a failure can be found later
+        with open(APP_DIR / "run.log", "a") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d')} {stamped}\n")
+    except OSError:
+        pass
 
 
 def notify(title, text):
@@ -390,11 +414,16 @@ def track(line, clip_count):
             PROGRESS["step_done"] += 1
 
 
+LAST_ERROR = {"text": ""}
+
+
 def run_cmd(cmd, clip_count=0):
     """Run a command and log each line of its output. Return the exit code."""
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     for line in p.stdout:
         line = line.rstrip()
+        if re.search(r"Error|FAILED|Traceback|error:", line):
+            LAST_ERROR["text"] = line.strip()[:160]
         track(line, clip_count)
         if line and "warn" not in line.lower():
             log(line[:200])
@@ -447,7 +476,7 @@ def process_all(force=False):
             m = find_match(q, mid)
             when = time.strftime("%Y-%m-%d %H:%M")
             if not ok:
-                m["state"], m["message"] = "error", "See the log"
+                m["state"], m["message"] = "error", "Failed: " + (LAST_ERROR["text"] or "see edited/_app/run.log")
             elif first:
                 m["state"], m["message"], m["finalized"] = "review", f"Horizontal videos ready {when}. Review them, then press Finalize.", False
             else:
@@ -540,6 +569,20 @@ class Handler(BaseHTTPRequestHandler):
                 ctype = "text/css" if f.suffix == ".css" else "application/javascript" if f.suffix == ".js" else "text/plain"
                 return self._send(200, f.read_bytes(), ctype)
             return self._send(404, {"error": "not found"})
+        if path == "/proxy":
+            if not self._auth():
+                return self._send(403, {"error": "bad token"})
+            qs = parse_qs(urlparse(self.path).query)
+            folder, name = qs.get("folder", [""])[0], qs.get("file", [""])[0]
+            with LOCK:
+                q = load_queue()
+            if folder not in all_folders(q) or "/" in name or not re.fullmatch(r"PRO_VID_[\w]+\.mp4", name):
+                return self._send(404, {"error": "not found"})
+            audio = qs.get("kind", [""])[0] == "audio"
+            f = review.proxy_path(APP_DIR, folder, name)
+            if audio:
+                f = f.with_suffix(".m4a")
+            return send_file(self, f, "audio/mp4" if audio else "video/mp4") if f.is_file() else self._send(404, {"error": "no preview yet"})
         if path in ("/media", "/thumb"):
             if not self._auth():
                 return self._send(403, {"error": "bad token"})
@@ -582,6 +625,34 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             return self._send(400, {"error": "bad json"})
+        if path in ("/api/review/proxy", "/api/review/stage"):   # slow: do not hold the lock
+            try:
+                with LOCK:
+                    q = load_queue()
+                    match_of_folder(q, body["folder"])
+                    raw_dir = folder_path(q, body["folder"])
+                clip = body["clip"]
+                if "/" in clip or not re.fullmatch(r"PRO_VID_[\w]+\.mp4", clip) or not (raw_dir / clip).is_file():
+                    raise ValueError("unknown clip")
+                if path == "/api/review/proxy":
+                    if body.get("kind") == "video":
+                        review.make_proxy(APP_DIR, raw_dir / clip, body["folder"], clip)
+                    else:
+                        review.make_audio_proxy(APP_DIR, raw_dir / clip, body["folder"], clip)
+                    return self._send(200, {"ok": True})
+                meta = pipeline.meta_dir(EDITED / body["folder"])
+                files = pipeline.find_match_files(meta)
+                shooter, _ = pipeline.resolve_shooter(files[0], CFG["shooter"]["member_number"], CFG["shooter"]["name"])
+                stages = pipeline.load_stages(files[1], shooter)
+                state = pipeline.read_json(meta / "state.json", {})
+                used = {c["analysis"]["stage"] for n, c in state.get("clips", {}).items()
+                        if n != clip and c.get("analysis", {}).get("status", "").startswith("ok")}
+                res = review.suggest_stage(raw_dir / clip, float(body["beep"]), stages, float(state.get("clock_offset_s", 0) or 0), used)
+                return self._send(200, {"ok": True, **res})
+            except (KeyError, StopIteration):
+                return self._send(404, {"error": "unknown clip"})
+            except (ValueError, OSError, subprocess.SubprocessError) as e:
+                return self._send(400, {"error": str(e)})
         if path == "/api/review/suggest":   # slow (Claude): do not hold the lock
             try:
                 with LOCK:
@@ -619,10 +690,18 @@ class Handler(BaseHTTPRequestHandler):
             if "/" in clip or not clip.endswith(".mp4"):
                 raise ValueError("bad clip name")
             cur = review.apply_changes(EDITED, body["folder"], clip, body["changes"])
-            key = f"{body['folder']}|{clip}"
             pend = m.setdefault("pending", [])
-            if key not in pend:
-                pend.append(key)
+            if set(body["changes"]) <= {"not_stage", "note"}:
+                # A verdict does not change any video. Keep what you decided and what the tool saw.
+                st = pipeline.read_json(pipeline.meta_dir(EDITED / body["folder"]) / "state.json", {})
+                a = st.get("clips", {}).get(clip, {}).get("analysis", {})
+                learning_log({"folder": body["folder"], "clip": clip, "verdict": "not a stage run" if cur.get("not_stage") else "cleared",
+                              "note": cur.get("note", ""), "tool_status": a.get("status"), "beeps": a.get("beeps"),
+                              "tool_note": a.get("note"), "clip_length": a.get("clip_length") or _raw_length(body["folder"], clip), "clock_shift_s": st.get("clock_offset_s")})
+            else:
+                key = f"{body['folder']}|{clip}"
+                if key not in pend:
+                    pend.append(key)
             return {"ok": True, "overrides": cur, "text": review.describe(cur), "pending": len(pend)}
         if path == "/api/review/apply":
             m = find_match(q, body["match"])

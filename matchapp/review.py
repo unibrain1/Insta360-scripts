@@ -16,6 +16,8 @@ import pipeline  # noqa: E402
 # Allowed fields of one clip, with their limits. Anything else is refused.
 FIELDS = {
     "skip": ("bool", None, None),
+    "not_stage": ("bool", None, None),   # you confirmed: this clip is not a stage run
+    "note": ("str", None, None),
     "stage": ("int", 1, 99),
     "beep": ("float", 0, 7200),
     "start": ("float", 0, 7200),
@@ -46,6 +48,8 @@ def clean_changes(changes):
         kind, lo, hi = FIELDS[key]
         if val is None:
             out[key] = None
+        elif kind == "str":
+            out[key] = str(val).strip()[:300] or None
         elif kind == "bool":
             out[key] = bool(val)
         else:
@@ -89,6 +93,8 @@ def describe(ov):
     parts = []
     if ov.get("skip"):
         parts.append("removed")
+    if ov.get("not_stage"):
+        parts.append("confirmed not a stage run")
     if "stage" in ov:
         parts.append(f"stage {ov['stage']}")
     if "beep" in ov:
@@ -106,7 +112,7 @@ def describe(ov):
     return ", ".join(parts)
 
 
-def list_clips(edited, folder, busy=False):
+def list_clips(edited, folder, busy=False, raw_dir=None):
     """Return the clips of a folder: used ones first (by stage label), then the others."""
     out_dir = Path(edited) / folder
     state = pipeline.read_json(pipeline.meta_dir(out_dir) / "state.json", {})
@@ -121,8 +127,14 @@ def list_clips(edited, folder, busy=False):
             f = out_dir / f"{c['label']} - horizontal.mp4"
             if f.exists():
                 video, version = f.name, int(f.stat().st_mtime)
+        length = a.get("clip_length")
+        if length is None and raw_dir is not None and (Path(raw_dir) / name).is_file():
+            try:
+                length = round(pipeline.probe_duration(Path(raw_dir) / name), 1)
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                length = None
         item = {
-            "clip": name, "recorded": c.get("recorded", ""), "label": c.get("label", ""), "status": a.get("status", ""),
+            "clip": name, "raw_length": length, "not_stage": bool(ov.get("not_stage")), "note": ov.get("note", ""), "recorded": c.get("recorded", ""), "label": c.get("label", ""), "status": a.get("status", ""),
             "stage": a.get("stage"), "beep": a.get("beep"), "start": a.get("start"), "end": a.get("end"),
             "clip_length": a.get("clip_length"), "last_shot": a.get("last_shot"), "time": a.get("time"),
             "end_reason": a.get("end_reason", ""), "warning": a.get("warning", ""), "end_words": a.get("end_words") or [],
@@ -184,3 +196,78 @@ def thumb_path(app_dir, edited, folder, name):
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "2", "-i", str(src), "-frames:v", "1", "-vf", "scale=960:-1", str(dst)],
                        check=False)
     return dst if dst.exists() else None
+
+
+# ---------------------------------------------------------------- play a raw clip and suggest its stage
+def proxy_path(app_dir, folder, clip):
+    d = Path(app_dir) / "proxy"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / (re.sub(r"[^\w.-]+", "_", f"{folder}_{clip}"))
+
+
+def make_audio_proxy(app_dir, raw, folder, clip):
+    """The sound of a raw clip as a small file. It takes a few seconds, so you can find the beep by ear."""
+    dst = proxy_path(app_dir, folder, clip).with_suffix(".m4a")
+    if dst.exists() and dst.stat().st_mtime >= Path(raw).stat().st_mtime:
+        return dst
+    tmp = dst.with_suffix(".part.m4a")
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-vn", "-c:a", "aac", "-b:a", "96k", str(tmp)],
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode or not tmp.exists():
+        raise ValueError("Could not make the sound preview: " + (r.stderr or "")[-200:])
+    tmp.replace(dst)
+    return dst
+
+
+def make_proxy(app_dir, raw, folder, clip):
+    """A small copy of a raw clip that a browser plays easily (the raw clip is a 2.7K circle at 78 Mbps)."""
+    dst = proxy_path(app_dir, folder, clip)
+    if dst.exists() and dst.stat().st_mtime >= Path(raw).stat().st_mtime:
+        return dst
+    tmp = dst.with_suffix(".part.mp4")
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-hwaccel", "videotoolbox", "-i", str(raw),
+                        "-vf", "fps=15,scale=480:480", "-c:v", "h264_videotoolbox", "-b:v", "1500k",
+                        "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(tmp)],
+                       capture_output=True, text=True, timeout=1200)
+    if r.returncode or not tmp.exists():
+        raise ValueError("Could not make a preview: " + (r.stderr or "")[-200:])
+    tmp.replace(dst)
+    return dst
+
+
+def suggest_stage(raw, approx, stages, clock_shift_s, used_stages, window_s=4.0):
+    """Given an approximate beep time (seconds into the raw clip), suggest the stage and the exact beep.
+
+    stages: the stage records of your scores (stage, time, shots, at).
+    For each stage find the beep time near approx where the loud sounds fit its shot times best.
+    A beep tone near approx is preferred. Return a list of candidates, best first.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = Path(tmp) / "a.wav"
+        pipeline.extract_audio(raw, wav)
+        x = pipeline.read_wav(wav)
+    length = pipeline.probe_duration(raw)
+    env, step = pipeline.onset_envelope(x)
+    tones = [b for b in pipeline.find_beeps(x) if abs(b - approx) <= 8.0]
+    tone = min(tones, key=lambda b: abs(b - approx)) if tones else None
+    start_utc = pipeline.clip_start_utc(raw) + __import__("datetime").timedelta(seconds=clock_shift_s)
+    out = []
+    for rec in stages:
+        if not rec["shots"]:
+            continue                                   # no shot times: the audio cannot confirm a stage
+        if tone is not None:
+            grid = [tone]
+        else:
+            grid = [approx + d for d in (i * 0.05 for i in range(int(-window_s / 0.05), int(window_s / 0.05) + 1)) if approx + d > 0]
+        best = max(((pipeline.audio_score(env, step, b, rec["shots"]), b) for b in grid), key=lambda t: t[0])
+        score, beep = best
+        ends = beep + rec["time"]
+        gap = (rec["at"] - (start_utc + __import__("datetime").timedelta(seconds=beep + rec["time"]))).total_seconds()
+        out.append({"stage": rec["stage"], "audio": round(score, 1), "beep": round(beep, 2), "ends": round(ends, 1),
+                    "fits": ends <= length + 0.5, "gap_min": round(gap / 60, 1), "has_video": rec["stage"] in used_stages,
+                    "tone": tone is not None})
+    # A stage scored far from the clip time (another day) comes after the stages of the same time.
+    out.sort(key=lambda c: (c["fits"], abs(c["gap_min"]) < 240, c["audio"]), reverse=True)
+    runs = sorted(rec["time"] for rec in stages if rec["shots"])
+    return {"candidates": out[:4], "clip_length": round(length, 1), "tone": tone,
+            "fits_any": any(c["fits"] for c in out), "run_range": [runs[0], runs[-1]] if runs else None}

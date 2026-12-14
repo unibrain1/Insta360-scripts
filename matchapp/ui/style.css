@@ -52,3 +52,7 @@ input.num { width:90px; background:#15171a; color:var(--text); border:1px solid 
 .stepval { min-width:54px; text-align:center; background:#15171a; border:1px solid var(--line); border-radius:6px; padding:2px 6px; font:inherit; }
 .stepval.on { color:var(--ok); border-color:var(--ok); }
 @media (max-width: 760px) { .clip { flex-direction:column; } .thumb { width:100%; max-width:none; min-width:0; } }
+
+.rawvideo { width:min(100%,420px); aspect-ratio:1/1; background:#000; border-radius:6px; margin-top:6px; }
+.playbox { margin:4px 0; } .suggestions { display:flex; flex-direction:column; gap:6px; margin-top:6px; }
+.rawaudio { width:min(100%,520px); margin-top:6px; }

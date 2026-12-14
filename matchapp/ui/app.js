@@ -87,7 +87,7 @@ function banner() {
 }
 
 // ---------------------------------------------------------------- review editor
-const REVIEW = { open: false, match: "", data: null, proposal: {}, busy: false, lastState: "" };
+const REVIEW = { open: false, match: "", data: null, proposal: {}, busy: false, lastState: "", openOther: {} };
 const mediaUrl = (kind, folder, file, v = 0) => `/${kind}?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(file)}&v=${v}&t=${TOKEN}`;
 
 async function openReview(id) {
@@ -195,17 +195,76 @@ function clipRow(folder, c) {
       el("div", { class: "fixrow" }, input, el("button", { class: "small", onclick: send }, "Suggest")), proposal));
 }
 
+const mmss = (n) => (n === null || n === undefined) ? "?" : `${Math.floor(n / 60)}:${String(Math.round(n % 60)).padStart(2, "0")}`;
+const camTime = (rec) => { const m = /(\d{2})(\d{2})(\d{2})$/.exec(rec || ""); if (!m) return ""; const h = +m[1]; return `${((h + 11) % 12) + 1}:${m[2]} ${h < 12 ? "AM" : "PM"}`; };
+
 function otherRow(folder, c) {
-  const st = el("input", { type: "number", min: 1, max: 99, class: "num", placeholder: "Stage" });
-  const bp = el("input", { type: "number", min: 0, step: 0.1, class: "num", placeholder: "Beep (s)" });
-  return el("div", { class: "card clip other" },
-    el("div", { class: "main" }, el("div", {}, el("b", {}, c.clip.replace(/^PRO_VID_/, "").replace(/\.mp4$/, "")), " ", el("span", { class: "meta" }, secs(c.clip_length))),
-      el("div", { class: "meta" }, c.status || "not analyzed"),
-      el("div", { class: "fixrow" }, "Use it as a stage:", st, bp,
-        el("button", { class: "small", onclick: () => {
-          if (!st.value || !bp.value) { alert("Give the stage number and the time of the beep."); return; }
-          change(folder, c.clip, { stage: +st.value, beep: +bp.value });
-        } }, "Use"))));
+  const confirmed = c.not_stage;
+  const beepIn = el("input", { type: "number", min: 0, step: 0.05, class: "num", placeholder: "Beep (s)" });
+  const result = el("div", { class: "suggestions" });
+  const playBox = el("div", { class: "playbox" });
+  const url = (kind) => `/proxy?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(c.clip)}&kind=${kind}&t=${TOKEN}`;
+  let player = null, prepared = false;
+  // The sound of the clip is ready in a few seconds. It opens by itself when the list is opened.
+  const prepare = async () => {
+    if (prepared || confirmed) return; prepared = true;
+    playBox.replaceChildren(el("div", { class: "meta" }, "Preparing the sound…"));
+    try { await api("/api/review/proxy", { folder, clip: c.clip, kind: "audio" }); }
+    catch (e) { playBox.replaceChildren(el("div", { class: "warn" }, e.message)); return; }
+    player = el("audio", { controls: "", preload: "metadata", class: "rawaudio", src: url("audio") });
+    const now = el("span", { class: "meta" }, "at 0.00 s");
+    player.addEventListener("timeupdate", () => { now.textContent = `at ${player.currentTime.toFixed(2)} s`; });
+    const mark = el("button", { class: "small", title: "Use this time as the beep time", onclick: () => { beepIn.value = player.currentTime.toFixed(2); } }, "Mark beep here");
+    const vid = el("button", { class: "small", title: "A small video copy takes about half of the clip length to make", onclick: async (ev) => {
+      ev.target.disabled = true; ev.target.textContent = "Making the video…";
+      try { await api("/api/review/proxy", { folder, clip: c.clip, kind: "video" }); } catch (e) { alert(e.message); ev.target.disabled = false; return; }
+      const v = el("video", { class: "rawvideo", controls: "", src: url("video") });
+      v.addEventListener("timeupdate", () => { now.textContent = `at ${v.currentTime.toFixed(2)} s`; });
+      mark.onclick = () => { beepIn.value = v.currentTime.toFixed(2); };
+      playBox.prepend(v); player.remove(); ev.target.remove();
+    } }, "Make a video preview (slow)");
+    playBox.replaceChildren(player, el("div", { class: "fixrow" }, now, mark, vid));
+  };
+  const find = async (btn) => {
+    if (!beepIn.value) { alert("Play the clip and press 'Mark beep here', or type the approximate beep time."); return; }
+    btn.disabled = true; result.replaceChildren(el("div", { class: "meta" }, "Listening to the clip…"));
+    try {
+      const r = await api("/api/review/stage", { folder, clip: c.clip, beep: +beepIn.value });
+      result.replaceChildren();
+      if (!r.candidates.length) { result.append(el("div", { class: "warn" }, "No stage with shot times to compare. Type the stage and the beep.")); }
+      else if (!r.fits_any) {
+        result.append(el("div", { class: "warn" }, `None of your stages fits in this clip. The clip is ${mmss(r.clip_length)} long, and your runs take ${r.run_range[0]} to ${r.run_range[1]} s. It is probably not a stage run.`));
+        return;
+      }
+      r.candidates.forEach((s, i) => {
+        const strength = s.audio >= 6 ? "strong" : s.audio >= 4 ? "fair" : "weak";
+        result.append(el("div", { class: "proposal" },
+          el("div", {}, el("b", {}, `${i === 0 ? "Best: " : ""}Stage ${s.stage}`), ` · sound fit ${s.audio} (${strength}) · beep ${s.beep} s · your run ends at ${s.ends} s`,
+            el("div", { class: "meta" }, `${r.tone ? "A beep tone was found near your time. " : "No beep tone near your time: the beep time is from the sound fit. "}Score saved ${Math.abs(s.gap_min)} min ${s.gap_min < 0 ? "before" : "after"} the clip run${s.has_video ? ". This stage already has a video." : "."}${s.fits ? "" : " The run would end after the clip ends."}`)),
+          el("button", { class: (i === 0 ? "primary " : "") + "small", onclick: () => change(folder, c.clip, { stage: s.stage, beep: s.beep }) }, "Use")));
+      });
+    } catch (e) { result.replaceChildren(el("div", { class: "warn" }, e.message)); }
+    btn.disabled = false;
+  };
+  const stageIn = el("input", { type: "number", min: 1, max: 99, class: "num", placeholder: "Stage" });
+  const noteIn = el("input", { type: "text", class: "fix", placeholder: "Note, for example: camera left on, not a run", value: c.note || "" });
+  const head = el("div", {}, el("b", {}, camTime(c.recorded) || c.clip), " ", el("span", { class: "meta" }, `${mmss(c.raw_length)} long · ${c.clip.replace(/^PRO_VID_/, "").replace(/\.mp4$/, "")}`),
+    confirmed ? el("span", { class: "chip ready" }, "confirmed: not a stage run") : "");
+  const body = confirmed
+    ? [el("div", { class: "meta" }, c.note ? `Your note: ${c.note}` : "No note."),
+       el("div", { class: "fixrow" }, el("button", { class: "small", onclick: () => change(folder, c.clip, { not_stage: null, note: null }) }, "Clear this"))]
+    : [el("div", { class: "meta" }, c.status || "not analyzed"), playBox,
+       el("div", { class: "fixrow" }, "The beep is at about", beepIn, "s", el("button", { class: "small", onclick: (ev) => find(ev.target) }, "Find the stage")),
+       result,
+       el("div", { class: "fixrow" }, noteIn, el("button", { class: "small", title: "The tool remembers this and does not look at the clip again", onclick: () => change(folder, c.clip, { not_stage: true, note: noteIn.value || null }) }, "Not a stage run")),
+       el("details", {}, el("summary", {}, "Or type the stage by hand"),
+         el("div", { class: "fixrow" }, stageIn, el("button", { class: "small", onclick: () => {
+           if (!stageIn.value || !beepIn.value) { alert("Give the stage number and the beep time."); return; }
+           change(folder, c.clip, { stage: +stageIn.value, beep: +beepIn.value });
+         } }, "Use")))];
+  const row = el("div", { class: "card clip other" }, el("div", { class: "main" }, head, ...body));
+  row.prepare = prepare;
+  return row;
 }
 
 function renderReviewBar() {
@@ -221,11 +280,11 @@ function renderReview() {
   box.replaceChildren();
   if (!d) return;
   const n = d.pending.length, running = STATE && STATE.progress.running;
-  const apply = el("button", { class: "primary", disabled: (!n || running) ? "" : null, onclick: async () => {
+  const apply = el("button", { class: "primary", onclick: async () => {
     try { await api("/api/review/apply", { match: d.match }); } catch (e) { alert(e.message); return; }
     closeReview();
   } }, n ? `Apply ${n} change${n > 1 ? "s" : ""}` : "No changes yet");
-  if (!n || running) apply.disabled = true; else apply.removeAttribute("disabled");
+  apply.disabled = !n || running;
   const fin = el("button", { title: "Make the vertical videos and the match videos", onclick: async () => {
     if (n && !confirm("You have changes that are not applied. Finalize now anyway? Press Apply first to include them.")) return;
     try { await api(`/api/match/${d.match}/finalize`, {}); } catch (e) { alert(e.message); return; }
@@ -239,8 +298,15 @@ function renderReview() {
     f.used.forEach(c => box.append(clipRow(f.name, c)));
     if (!f.used.length) box.append(el("p", { class: "hint" }, "No stage videos in this folder."));
     if (f.other.length) {
-      const det = el("details", {}, el("summary", {}, `Not used (${f.other.length}): no beep, or no matching stage`));
-      f.other.forEach(c => det.append(otherRow(f.name, c)));
+      const rows = f.other.map(c => otherRow(f.name, c));
+      const confirmedN = f.other.filter(c => c.not_stage).length;
+      const det = el("details", {}, el("summary", {}, `Not used (${f.other.length}): no beep, or no matching stage${confirmedN ? ` · ${confirmedN} confirmed not a stage run` : ""}`));
+      rows.forEach(r => det.append(r));
+      if (REVIEW.openOther[f.name]) { det.open = true; rows.forEach(r => r.prepare()); }
+      det.addEventListener("toggle", async () => {
+        REVIEW.openOther[f.name] = det.open;
+        if (det.open) for (const r of rows) await r.prepare();
+      });
       box.append(det);
     }
   }
