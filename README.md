@@ -60,10 +60,24 @@ rm ~/Library/LaunchAgents/com.local.insta360-ingest.plist
 2. **Scan my profile** reads your match list from PractiScore. The app matches each folder to a match from the clip dates and the title. It runs by itself when the panel opens.
 3. **Capture** (or **Capture all**) reads the match data and your places from PractiScore. The app checks the dates of your own scores against the clip dates. A mismatch holds the capture until you press **Save anyway** or **Cancel**.
 4. **Process** is the first pass. It makes the horizontal stage videos only. Each match then shows **Ready to review**.
-5. **Review clips** shows every clip with a preview. Change the start or the end with the `− value +` steppers (0.25 s steps), type a fix in words and press **Suggest**, remove a clip, or use a "not used" clip as a stage. Press **Apply** to render only the clips that changed.
+5. **Review clips** shows every clip with a preview. Change the start or the end with the `− value +` steppers (0.25 s steps), type a fix in words and press **Suggest**, or remove a clip. Press **Apply** to render only the clips that changed. The card of a match shows "Stage videos: N of M stages" and how many unused clips you have reviewed.
 6. **Finalize** makes the vertical stage videos and the match videos (horizontal and vertical). A multi-day match also gets one combined video. Output: `edited/<folder>/Match - horizontal.mp4` and `Match - vertical.mp4`.
 
 **Skip** removes a folder from the run. **Start over** removes the captured data of a match. **Process again** runs a finished match again.
+
+### Clips that are not used
+
+All unused clips of all days are in one collapsed section at the top of the review. For each clip:
+
+1. **▶ Open in QuickTime** plays the raw clip in the Mac player (it starts at once). Find the start beep and note the time.
+2. Type the time in "The beep is at about … s" and press **Find the stage**. The tool looks for a beep tone near your time, compares the sound with the shot times of each of your stages, and lists the best four. Clips are shot in the order the scores are saved, so a stage that fits the order of the clips before and after this one, and that has no video yet, comes first. **Use** sets the stage and the exact beep.
+3. If the clip is not a stage run (for example, the camera was in a bag), press **Not a stage run**. You can add a note. The mark is kept in `overrides.json` (so a new run keeps it), and the check skips the clip. **Clear this** removes it.
+
+A clip with no beep or no stage match is also checked for a black picture. A clip that is black in 5 frames across the clip is marked "not a stage run" by itself.
+
+Each mark is also written to `edited/_app/learning.jsonl` with what the tool saw. The file is only a record to tune the matching rules later.
+
+A **chrono** stage has no shots and no video. It is not counted as missing.
 
 ### Any folder
 
@@ -118,7 +132,7 @@ A change renders again only that clip. `"_folder": {"clock_offset_hours": -1}` s
 ### Rules the tools follow
 
 - The video starts 1 s before the beep. It ends 1 s after your last shot at the earliest, and just before "If you are finished" when the RO says it. With no end call, it ends 3 s after the last shot.
-- A whole-hour error of the camera clock is found by itself. A beep that does not fit the end call is replaced by another beep of the clip.
+- The error of the camera clock (the Go can shift by hours and minutes when it is not synced to the phone) is found for each day by itself. The tool tries every shift from −6 to +6 hours in 30 s steps and keeps the one that places the most clips next to your scores. A beep that does not fit the end call is replaced by another beep of the clip. The beep time is also tried 0.25 s earlier and later, because the sound fit is sharp.
 - A clip whose raw footage ends before your last shot gets a warning. No setting can add footage.
 - A clip with no beep, or with no stage that fits, is left out. The review screen lists it under "Not used".
 
@@ -131,6 +145,8 @@ A change renders again only that clip. `"_folder": {"clock_offset_hours": -1}` s
 | `state.json` | What the tools found and rendered for each clip, and the saved end-call words. |
 | `overrides.json` | Your fixes. |
 | `cut_log.csv` | `state.json` as a table. |
+
+The app also keeps `edited/_app/run.log` (every line of every run) and `edited/_app/learning.jsonl` (your decisions about unused clips).
 | `*.webloc` | A link to the match page. |
 
 ### Command line
