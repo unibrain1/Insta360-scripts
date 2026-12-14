@@ -79,7 +79,7 @@ function banner() {
       cls = "ok";
       kids.push(el("b", {}, `Next: review ${inReview} match${inReview > 1 ? "es" : ""}`), line("1. Press Review clips on a match. Fix what you find."),
         line("2. Press Finalize. It makes the vertical videos and the match videos."),
-        el("div", { class: "row" }, el("button", { class: "primary", onclick: async () => { for (const m of ms.filter(x => x.state === "review")) { try { await api(`/api/match/${m.id}/finalize`, {}); } catch (e) { alert(e.message); break; } } refresh(); } }, inReview > 1 ? `Finalize all ${inReview}` : "Finalize")));
+        el("div", { class: "row" }, el("button", { class: "primary", title: "One run: the matches go one after another", onclick: async () => { try { await api("/api/finalize_all", {}); } catch (e) { alert(e.message); } refresh(); } }, inReview > 1 ? `Finalize all ${inReview}` : "Finalize")));
     } else kids.push(el("b", {}, "Nothing to do"), line("Plug in the camera, or press Add folder.", "meta"));
   }
   b.className = cls;

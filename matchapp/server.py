@@ -897,6 +897,20 @@ class Handler(BaseHTTPRequestHandler):
                                      "url": "", "state": "needs_data", "message": ""})
                 q["next_id"] += 1
             return {"ok": True, "message": f"Added {name}"}
+        if path == "/api/finalize_all":
+            # One run for every match that is Ready to review. The matches run one after another.
+            if PROGRESS["running"]:
+                raise ValueError("Processing is already running")
+            todo = [m for m in q["matches"] if m["state"] == "review" and all(has_data(f) for f in m["folders"])]
+            if not todo:
+                raise ValueError("No match is ready to finalize")
+            for other in q["matches"]:
+                other["process"] = False
+            for m in todo:
+                m["state"], m["pending"], m["process"] = "ready", [], "final"
+            save_queue(q)
+            threading.Thread(target=process_all, args=(False,), daemon=True).start()
+            return {"ok": True, "matches": len(todo)}
         if path == "/api/stop":
             if not PROGRESS["running"]:
                 raise ValueError("Nothing is running")
