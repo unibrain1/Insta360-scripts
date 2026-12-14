@@ -159,6 +159,8 @@ def load_stages(scores_path, shooter):
             if s["shtr"] != shooter:
                 continue
             meta = next((m for m in s.get("meta", []) if m.get("k") == "string0"), None)
+            if not s.get("str") and not meta:
+                continue                  # no timer data: a chrono stage or a stage not shot. It has no video.
             shots = []
             if meta and ";" in meta["v"]:
                 shots = [float(v) for v in meta["v"].split(";")[0].split(",") if v]

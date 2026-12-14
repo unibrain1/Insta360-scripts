@@ -148,12 +148,17 @@ def stage_summary(m):
         s = stages_found(f)
         per[f] = len(s)
         found |= set(s)
-    total = set()
+    total, chrono = set(), set()
     for f in m["folders"]:
         res = pipeline.read_json(match_data_dir(f) / "results.json", {})
         total |= {int(k) for k in (res.get("stages") or {})}
+        for dfile in match_data_dir(f).glob("*_match_def.json"):
+            for st in pipeline.read_json(dfile, {}).get("match_stages", []):
+                if str(st.get("stage_scoretype", "")).lower() == "chrono":
+                    chrono.add(int(st["stage_number"]))
+    total -= chrono          # a chrono stage has no shots and no video
     return {"found": len(found & total) if total else len(found), "total": len(total),
-            "missing": sorted(total - found), "per_folder": per}
+            "missing": sorted(total - found), "chrono": sorted(chrono), "per_folder": per}
 
 
 def public_state(q):
