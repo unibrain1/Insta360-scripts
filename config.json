@@ -81,6 +81,8 @@
     "privacy": "private",
     "playlist": "Shooting",
     "category_id": 17,
+    "language": "en",
+    "audio_language": "en-US",
     "hashtags": ["#uspsa"],
     "ipsc_hashtags": ["#ipsc"],
     "division_hashtags": {"Open": ["#onlyshootopen", "#uspsaopen"]}

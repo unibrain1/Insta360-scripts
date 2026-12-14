@@ -172,6 +172,16 @@ def _api(method, path, params=None, body=None):
         raise YouTubeError(f"YouTube refused the request ({e.code}): {e.read().decode(errors='replace')[:300]}")
 
 
+def set_language(video_id):
+    """Set the language of a video that is already on YouTube. The update must send the title and the category too."""
+    sn = _api("GET", "videos", {"part": "snippet", "id": video_id})["items"][0]["snippet"]
+    new = {k: sn[k] for k in ("title", "description", "categoryId") if k in sn}
+    new.update(defaultLanguage=Y["language"], defaultAudioLanguage=Y["audio_language"])
+    if sn.get("tags"):
+        new["tags"] = sn["tags"]
+    _api("PUT", "videos", {"part": "snippet"}, {"id": video_id, "snippet": new})
+
+
 def find_playlist(title):
     page = None
     while True:
@@ -361,7 +371,8 @@ def post_match(match_title, folders, url, safe_name, progress=None, stop=None, l
     if not md["video"].exists():
         raise YouTubeError(f"The match video is missing: {md['video']}")
     log(f"YouTube: uploading {md['video'].name} as \"{md['title']}\" ({Y['privacy']})")
-    snippet = {"title": md["title"], "description": md["description"], "categoryId": str(Y["category_id"])}
+    snippet = {"title": md["title"], "description": md["description"], "categoryId": str(Y["category_id"]),
+               "defaultLanguage": Y["language"], "defaultAudioLanguage": Y["audio_language"]}
     status = {"privacyStatus": Y["privacy"], "selfDeclaredMadeForKids": False}
     vid = upload_file(md["video"], snippet, status, progress, stop, recording_date(match_title, folders))
     rec = {"id": vid, "url": f"https://youtu.be/{vid}", "studio": f"https://studio.youtube.com/video/{vid}/edit", "privacy": Y["privacy"],

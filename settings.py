@@ -43,7 +43,7 @@ DEFAULTS = {
         "text": {"time": "TIME", "shot": "SHOT", "split": "SPLIT", "no_shot_yet": "SHOT 0   SPLIT --"},
     },
     "youtube": {
-        "privacy": "private", "playlist": "Shooting", "category_id": 17,
+        "privacy": "private", "playlist": "Shooting", "category_id": 17, "language": "en", "audio_language": "en-US",
         "hashtags": ["#uspsa"], "ipsc_hashtags": ["#ipsc"],
         "division_hashtags": {"Open": ["#onlyshootopen", "#uspsaopen"]},
     },
