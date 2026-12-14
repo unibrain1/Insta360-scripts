@@ -416,6 +416,38 @@ def estimate_clock_offset(paths, stages, max_hours=6, step_s=30, tol_s=120):
     return float(round((middle[0] + middle[-1]) / 2 / 10) * 10)
 
 
+def is_black_clip(src, samples=5):
+    """True when the picture is black in every one of a few frames (the camera was in a bag).
+
+    Look at frames spread over the clip. A frame is black when its mean brightness is below 14 of 255 and
+    its brightest point is below 30. (A black picture is about 6 to 8: the black level is not 0.)
+    """
+    try:
+        length = probe_duration(src)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
+    seen = 0
+    for i in range(samples):
+        t = length * (0.1 + 0.8 * i / max(1, samples - 1))
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
+                              "-vf", "scale=64:64,format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+        if len(raw) < 64 * 64:
+            continue
+        a = np.frombuffer(raw, dtype=np.uint8)
+        seen += 1
+        if a.mean() >= 14 or a.max() >= 30:
+            return False
+    return seen >= 2
+
+
+def mark_black(a, src):
+    """Change the status of an unmatched clip to 'not a stage run' when its picture is black."""
+    if is_black_clip(src):
+        a["status"] = "not a stage run (all black: the camera was in a bag?)"
+        a["black"] = True
+    return a
+
+
 def analyze_clip(model_getter, src, stages, ov, cache, offset_s=0.0):
     """Find the beep, the stage and the end of one clip. Return a dict.
 
@@ -439,21 +471,21 @@ def analyze_clip(model_getter, src, stages, ov, cache, offset_s=0.0):
         forced_beep = ov.get("beep")
         if not beeps and forced_beep is None:
             a["status"] = "no beep"
-            return a
+            return mark_black(a, src)
         beep, rec, gap, score, note = match_beep_stage(
             stages, beeps, clip_start_utc(src) + dt.timedelta(seconds=offset_s), x,
             forced_stage=ov.get("stage"), forced_beep=forced_beep)
         a["note"] = note
         if rec is None:
             a["status"] = "no stage match"
-            return a
+            return mark_black(a, src)
         m = CFG["matching"]
         forced = ov.get("stage") is not None or forced_beep is not None
         a.update(beep=round(beep, 2), stage=rec["stage"], gap_s=round(gap), audio=round(score, 1),
                  time=rec["time"], shots=len(rec["shots"]))
         if not forced and abs(gap) > m["close_time_gap_s"] and score < m["min_audio_score"]:
             a["status"] = "no stage match (weak: large time gap and the audio does not fit)"
-            return a
+            return mark_black(a, src)
         start = max(0.0, beep - t["keep_before_beep_s"])
         last_shot = beep + (max(rec["shots"]) if rec["shots"] else rec["time"])
         if ov.get("start") is not None:
