@@ -625,7 +625,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except ValueError:
             return self._send(400, {"error": "bad json"})
-        if path in ("/api/review/proxy", "/api/review/stage"):   # slow: do not hold the lock
+        if path in ("/api/review/proxy", "/api/review/stage", "/api/review/open"):   # slow: do not hold the lock
             try:
                 with LOCK:
                     q = load_queue()
@@ -634,6 +634,10 @@ class Handler(BaseHTTPRequestHandler):
                 clip = body["clip"]
                 if "/" in clip or not re.fullmatch(r"PRO_VID_[\w]+\.mp4", clip) or not (raw_dir / clip).is_file():
                     raise ValueError("unknown clip")
+                if path == "/api/review/open":
+                    # Open the raw clip in QuickTime Player. The Mac plays it with its video chip, so it starts at once.
+                    subprocess.run(["open", "-a", "QuickTime Player", str(raw_dir / clip)], check=False)
+                    return self._send(200, {"ok": True})
                 if path == "/api/review/proxy":
                     if body.get("kind") == "video":
                         review.make_proxy(APP_DIR, raw_dir / clip, body["folder"], clip)

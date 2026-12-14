@@ -219,19 +219,40 @@ def make_audio_proxy(app_dir, raw, folder, clip):
     return dst
 
 
-def make_proxy(app_dir, raw, folder, clip):
-    """A small copy of a raw clip that a browser plays easily (the raw clip is a 2.7K circle at 78 Mbps)."""
+def make_proxy(app_dir, raw, folder, clip, jobs=8):
+    """A small video copy of a raw clip that a browser plays easily (the raw clip is a 2.7K circle at 78 Mbps).
+
+    The decode of the raw clip is the slow part. So the clip is cut into parts, one ffmpeg process for each
+    part, and the parts are joined with the sound.
+    """
     dst = proxy_path(app_dir, folder, clip)
     if dst.exists() and dst.stat().st_mtime >= Path(raw).stat().st_mtime:
         return dst
-    tmp = dst.with_suffix(".part.mp4")
-    r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-hwaccel", "videotoolbox", "-i", str(raw),
-                        "-vf", "fps=15,scale=480:480", "-c:v", "h264_videotoolbox", "-b:v", "1500k",
-                        "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(tmp)],
-                       capture_output=True, text=True, timeout=1200)
-    if r.returncode or not tmp.exists():
-        raise ValueError("Could not make a preview: " + (r.stderr or "")[-200:])
-    tmp.replace(dst)
+    audio = make_audio_proxy(app_dir, raw, folder, clip)
+    length = pipeline.probe_duration(raw)
+    seg = max(12.0, length / jobs)
+    n = int(-(-length // seg))
+    with tempfile.TemporaryDirectory() as tmp:
+        procs = []
+        for i in range(n):
+            part = Path(tmp) / f"p{i:03d}.mp4"
+            procs.append((part, subprocess.Popen(
+                ["ffmpeg", "-v", "error", "-y", "-ss", f"{i * seg:.3f}", "-t", f"{seg:.3f}", "-i", str(raw), "-an",
+                 "-vf", "fps=15,scale=480:480", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30", "-g", "30", str(part)],
+                stderr=subprocess.PIPE, text=True)))
+        for part, p in procs:
+            err = p.communicate()[1]
+            if p.returncode or not part.exists():
+                raise ValueError("Could not make a preview: " + (err or "")[-200:])
+        listing = Path(tmp) / "list.txt"
+        listing.write_text("".join(f"file '{part}'\n" for part, _ in procs))
+        out = dst.with_suffix(".part.mp4")
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing), "-i", str(audio),
+                            "-map", "0:v", "-map", "1:a", "-c", "copy", "-shortest", "-movflags", "+faststart", str(out)],
+                           capture_output=True, text=True, timeout=600)
+    if r.returncode or not out.exists():
+        raise ValueError("Could not join the preview: " + (r.stderr or "")[-200:])
+    out.replace(dst)
     return dst
 
 

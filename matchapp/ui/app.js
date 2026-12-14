@@ -205,25 +205,17 @@ function otherRow(folder, c) {
   const playBox = el("div", { class: "playbox" });
   const url = (kind) => `/proxy?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(c.clip)}&kind=${kind}&t=${TOKEN}`;
   let player = null, prepared = false;
-  // The sound of the clip is ready in a few seconds. It opens by itself when the list is opened.
+  // The small video preview is made only when you ask for it (about 10 s for each minute of the clip).
   const prepare = async () => {
     if (prepared || confirmed) return; prepared = true;
-    playBox.replaceChildren(el("div", { class: "meta" }, "Preparing the sound…"));
-    try { await api("/api/review/proxy", { folder, clip: c.clip, kind: "audio" }); }
-    catch (e) { playBox.replaceChildren(el("div", { class: "warn" }, e.message)); return; }
-    player = el("audio", { controls: "", preload: "metadata", class: "rawaudio", src: url("audio") });
+    playBox.replaceChildren(el("div", { class: "meta" }, `Preparing the video preview… (about ${Math.max(10, Math.round((c.raw_length || 60) / 6))} s)`));
+    try { await api("/api/review/proxy", { folder, clip: c.clip, kind: "video" }); }
+    catch (e) { prepared = false; playBox.replaceChildren(el("div", { class: "warn" }, e.message), el("button", { class: "small", onclick: () => prepare() }, "Try again")); return; }
+    player = el("video", { controls: "", preload: "metadata", class: "rawvideo", src: url("video") });
     const now = el("span", { class: "meta" }, "at 0.00 s");
     player.addEventListener("timeupdate", () => { now.textContent = `at ${player.currentTime.toFixed(2)} s`; });
     const mark = el("button", { class: "small", title: "Use this time as the beep time", onclick: () => { beepIn.value = player.currentTime.toFixed(2); } }, "Mark beep here");
-    const vid = el("button", { class: "small", title: "A small video copy takes about half of the clip length to make", onclick: async (ev) => {
-      ev.target.disabled = true; ev.target.textContent = "Making the video…";
-      try { await api("/api/review/proxy", { folder, clip: c.clip, kind: "video" }); } catch (e) { alert(e.message); ev.target.disabled = false; return; }
-      const v = el("video", { class: "rawvideo", controls: "", src: url("video") });
-      v.addEventListener("timeupdate", () => { now.textContent = `at ${v.currentTime.toFixed(2)} s`; });
-      mark.onclick = () => { beepIn.value = v.currentTime.toFixed(2); };
-      playBox.prepend(v); player.remove(); ev.target.remove();
-    } }, "Make a video preview (slow)");
-    playBox.replaceChildren(player, el("div", { class: "fixrow" }, now, mark, vid));
+    playBox.replaceChildren(player, el("div", { class: "fixrow" }, now, mark));
   };
   const find = async (btn) => {
     if (!beepIn.value) { alert("Play the clip and press 'Mark beep here', or type the approximate beep time."); return; }
@@ -253,7 +245,13 @@ function otherRow(folder, c) {
   const body = confirmed
     ? [el("div", { class: "meta" }, c.note ? `Your note: ${c.note}` : "No note."),
        el("div", { class: "fixrow" }, el("button", { class: "small", onclick: () => change(folder, c.clip, { not_stage: null, note: null }) }, "Clear this"))]
-    : [el("div", { class: "meta" }, c.status || "not analyzed"), playBox,
+    : [el("div", { class: "meta" }, c.status || "not analyzed"),
+       el("div", { class: "fixrow" },
+         el("button", { class: "primary small", title: "Plays the raw clip in the Mac player. It starts at once.", onclick: async (ev) => {
+           try { await api("/api/review/open", { folder, clip: c.clip }); } catch (e) { alert(e.message); } } }, "▶ Open in QuickTime"),
+         el("button", { class: "small", title: "Makes a small copy that plays in this page", onclick: (ev) => { ev.target.remove(); prepare(); } }, `Preview in this page (about ${Math.max(10, Math.round((c.raw_length || 60) / 6))} s)`),
+         el("span", { class: "meta" }, "Play it, then type the time of the beep below.")),
+       playBox,
        el("div", { class: "fixrow" }, "The beep is at about", beepIn, "s", el("button", { class: "small", onclick: (ev) => find(ev.target) }, "Find the stage")),
        result,
        el("div", { class: "fixrow" }, noteIn, el("button", { class: "small", title: "The tool remembers this and does not look at the clip again", onclick: () => change(folder, c.clip, { not_stage: true, note: noteIn.value || null }) }, "Not a stage run")),
@@ -302,11 +300,8 @@ function renderReview() {
       const confirmedN = f.other.filter(c => c.not_stage).length;
       const det = el("details", {}, el("summary", {}, `Not used (${f.other.length}): no beep, or no matching stage${confirmedN ? ` · ${confirmedN} confirmed not a stage run` : ""}`));
       rows.forEach(r => det.append(r));
-      if (REVIEW.openOther[f.name]) { det.open = true; rows.forEach(r => r.prepare()); }
-      det.addEventListener("toggle", async () => {
-        REVIEW.openOther[f.name] = det.open;
-        if (det.open) for (const r of rows) await r.prepare();
-      });
+      if (REVIEW.openOther[f.name]) { det.open = true; }
+      det.addEventListener("toggle", () => { REVIEW.openOther[f.name] = det.open; });
       box.append(det);
     }
   }
