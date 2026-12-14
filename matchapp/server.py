@@ -11,6 +11,8 @@ Every /api call needs the token. The token is in edited/_app/token and is put in
 and the extension reads it from that page.
 """
 import argparse
+import os
+import signal
 import datetime as dt
 import json
 import plistlib
@@ -437,11 +439,15 @@ def track(line, clip_count):
 
 
 LAST_ERROR = {"text": ""}
+STOP = threading.Event()      # set when you press Stop
+CURRENT = {"proc": None}      # the command that runs now
 
 
 def run_cmd(cmd, clip_count=0):
     """Run a command and log each line of its output. Return the exit code."""
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    # A new session, so that Stop can end the command and every process that it started (Gyroflow, ffmpeg).
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    CURRENT["proc"] = p
     for line in p.stdout:
         line = line.rstrip()
         if re.search(r"Error|FAILED|Traceback|error:", line):
@@ -449,7 +455,29 @@ def run_cmd(cmd, clip_count=0):
         track(line, clip_count)
         if line and "warn" not in line.lower():
             log(line[:200])
-    return p.wait()
+    code = p.wait()
+    CURRENT["proc"] = None
+    return code
+
+
+def stop_run():
+    """End the run that is going now: the command, its renders and every Gyroflow and ffmpeg process of them."""
+    p = CURRENT["proc"]
+    STOP.set()
+    if p is not None:
+        try:
+            pg = os.getpgid(p.pid)
+            os.killpg(pg, signal.SIGTERM)
+            threading.Timer(4.0, lambda: _kill_group(pg)).start()   # a process that does not end gets SIGKILL
+        except ProcessLookupError:
+            pass
+
+
+def _kill_group(pg):
+    try:
+        os.killpg(pg, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def process_all(force=False):
@@ -458,12 +486,15 @@ def process_all(force=False):
     "first": the first pass. Make the horizontal stage videos only. The match then waits for your review.
     "final": make the vertical stage videos and the match videos (horizontal and vertical).
     """
+    STOP.clear()
     q = load_queue()
     todo = [m["id"] for m in q["matches"] if m["state"] in ("ready", "review", "done", "error") and m.get("process") in ("first", "final")]
     with LOCK:
         PROGRESS.update(running=True, current="", match_no=0, matches_total=len(todo), phase="", step_done=0, step_total=0)
     try:
         for mid in todo:
+            if STOP.is_set():
+                break
             PROGRESS["match_no"] += 1
             q = load_queue()
             m = find_match(q, mid)
@@ -477,6 +508,8 @@ def process_all(force=False):
             ok = True
             outs = []
             for f in m["folders"]:
+                if STOP.is_set():
+                    break
                 out = EDITED / f
                 log(f"Stage videos for {f}")
                 PROGRESS.update(phase="", step_done=0, step_total=0)
@@ -486,7 +519,7 @@ def process_all(force=False):
                 if run_cmd(cmd, count_clips(folder_path(q, f))) != 0:
                     ok = False
                 outs.append(str(out))
-            if ok and not first:
+            if ok and not first and not STOP.is_set():
                 log("Building the match video")
                 PROGRESS.update(phase="build", step_done=0, step_total=0)
                 cmd = [str(SCRIPTS / "build_match.py")] + outs
@@ -497,6 +530,13 @@ def process_all(force=False):
             q = load_queue()
             m = find_match(q, mid)
             when = time.strftime("%Y-%m-%d %H:%M")
+            if STOP.is_set():
+                m["state"], m["message"], m["mode"] = "ready", f"Stopped by you at {time.strftime('%H:%M')}. Press Process to start it again.", mode
+                for other in q["matches"]:
+                    other["process"] = False       # the matches that had not started stay as they were
+                save_queue(q)
+                log("Stopped by you")
+                break
             if not ok:
                 m["state"], m["message"] = "error", "Failed: " + (LAST_ERROR["text"] or "see edited/_app/run.log")
             elif first:
@@ -857,6 +897,11 @@ class Handler(BaseHTTPRequestHandler):
                                      "url": "", "state": "needs_data", "message": ""})
                 q["next_id"] += 1
             return {"ok": True, "message": f"Added {name}"}
+        if path == "/api/stop":
+            if not PROGRESS["running"]:
+                raise ValueError("Nothing is running")
+            stop_run()
+            return {"ok": True}
         if path == "/api/process":
             if PROGRESS["running"]:
                 raise ValueError("Processing is already running")

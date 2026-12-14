@@ -368,6 +368,7 @@ function render() {
   banner();
   const p = STATE.progress;
   document.getElementById("process").disabled = p.running || ready === 0;
+  document.getElementById("stop").hidden = !p.running;
   document.getElementById("progressTitle").textContent = p.running
     ? `Processing match ${p.match_no} of ${p.matches_total}: ${p.current || "starting"}`
     : "Idle";
@@ -392,6 +393,11 @@ async function refresh() {
   } catch (e) { document.getElementById("progressTitle").textContent = "Cannot reach the app: " + e.message; }
 }
 
+document.getElementById("stop").onclick = async () => {
+  if (!confirm("Stop the run? The videos that are being rendered are lost. The finished ones stay.")) return;
+  try { await api("/api/stop", {}); } catch (e) { alert(e.message); }
+  refresh();
+};
 document.getElementById("scan").onclick = () => send({ type: "matchapp-scan" });
 document.getElementById("addFolder").onclick = async () => {
   try { const r = await api("/api/folder/add", { pick: true }); if (r.message) console.log(r.message); } catch (e) { alert(e.message); }
