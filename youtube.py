@@ -186,13 +186,16 @@ def add_to_playlist(video_id, playlist_id):
          {"snippet": {"playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": video_id}}})
 
 
-def upload_file(path, snippet, status, progress=None, stop=None):
+def upload_file(path, snippet, status, progress=None, stop=None, recording=None):
     """Upload one file with the resumable protocol. Return the video id."""
     path = Path(path)
     size = path.stat().st_size
-    meta = json.dumps({"snippet": snippet, "status": status}).encode()
+    body = {"snippet": snippet, "status": status}
+    if recording:
+        body["recordingDetails"] = {"recordingDate": recording}
+    meta = json.dumps(body).encode()
     conn = http.client.HTTPSConnection("www.googleapis.com", timeout=120)
-    conn.request("POST", "/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", meta, {
+    conn.request("POST", "/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status,recordingDetails", meta, {
         "Authorization": f"Bearer {access_token()}", "Content-Type": "application/json; charset=UTF-8",
         "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": "video/mp4"})
     r = conn.getresponse()
@@ -272,6 +275,20 @@ def make_title(match_title):
     return f"{y}-{mo}-{d} {name}" if not y2 else f"{y} {name}"
 
 
+def recording_date(match_title):
+    """The last date of the match, as a YouTube recording date. None when the title has no date."""
+    dates = re.findall(r"\d{4}-\d\d-\d\d", match_title)
+    return f"{dates[-1]}T00:00:00Z" if dates else None
+
+
+def set_recording_date(video_id, match_title):
+    """Set the recording date of a video that is already on YouTube."""
+    rd = recording_date(match_title)
+    if rd:
+        _api("PUT", "videos", {"part": "recordingDetails"}, {"id": video_id, "recordingDetails": {"recordingDate": rd}})
+    return rd
+
+
 def _entry(e):
     if not e or e[0] is None:
         return None
@@ -324,7 +341,7 @@ def post_match(match_title, folders, url, safe_name, progress=None, stop=None, l
     log(f"YouTube: uploading {md['video'].name} as \"{md['title']}\" ({Y['privacy']})")
     snippet = {"title": md["title"], "description": md["description"], "categoryId": str(Y["category_id"])}
     status = {"privacyStatus": Y["privacy"], "selfDeclaredMadeForKids": False}
-    vid = upload_file(md["video"], snippet, status, progress, stop)
+    vid = upload_file(md["video"], snippet, status, progress, stop, recording_date(match_title))
     rec = {"id": vid, "url": f"https://youtu.be/{vid}", "studio": f"https://studio.youtube.com/video/{vid}/edit", "privacy": Y["privacy"],
            "title": md["title"], "at": time.strftime("%Y-%m-%d %H:%M")}
     if Y.get("playlist"):
