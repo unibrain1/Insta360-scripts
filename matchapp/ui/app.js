@@ -374,6 +374,9 @@ function card(m) {
       m.suggest ? el("div", { class: "meta" }, "PractiScore: " + shortName(m.suggest.name) + " · " + prettyDate(m.suggest.date)) : "",
       m.message ? el("div", { class: "meta" }, m.message) : "",
       m.youtube ? el("div", { class: m.youtube.warning ? "warn" : "ok" }, `On YouTube (${m.youtube.privacy}): `, el("a", { href: m.youtube.studio, target: "_blank" }, "open in Studio"), ` · ${m.youtube.title}`, m.youtube.warning ? ` · ${m.youtube.warning}` : "") : "",
+      m.youtube && m.place && !m.youtube.place_done ? el("div", { class: "warn" }, "Set the place in Studio: ", el("b", {}, m.place), " ",
+        el("a", { href: m.youtube.studio, target: "_blank" }, "open the video"), " (Advanced settings, Video location). ",
+        el("button", { class: "small", title: "Hide this reminder", onclick: post(`/api/match/${m.id}/placedone`) }, "Place is set")) : "",
       m.youtube_error ? el("div", { class: "warn" }, "YouTube failed: " + m.youtube_error) : "",
       folders),
     el("div", { class: "actions" }, act));

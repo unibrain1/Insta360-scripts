@@ -177,7 +177,9 @@ Set up once:
 4. Save the file as `edited/_app/youtube_client_secret.json`.
 5. In the app, press **Connect YouTube** and sign in. The token is saved in `edited/_app/youtube_token.json` (only you can read it). A project in Testing mode makes the token expire after 7 days. Press Connect YouTube again then.
 
-Settings are in the `youtube` block of `config.json`: `privacy`, `playlist`, `category_id`, `hashtags`, `ipsc_hashtags`, `division_hashtags`. Command line: `youtube.py preview <folder>` prints the title and description. `youtube.py upload <folder>` uploads a one-day match.
+The API drops the video location (a test upload showed this), so the match card shows "Set the place in Studio" with the place from the `locations` table. Set it in Studio (Advanced settings, Video location), then press Place is set. The same upload sets the recording date, the language, paid promotion No and AI use No.
+
+Settings are in the `youtube` block of `config.json`: `privacy`, `playlist`, `category_id`, `language`, `audio_language`, `hashtags`, `ipsc_hashtags`, `division_hashtags`, `ai_content`, `paid_promotion`, `locations`. Command line: `youtube.py preview <folder>` prints the title and description. `youtube.py upload <folder>` uploads a one-day match.
 
 ### Security
 
