@@ -29,6 +29,7 @@
     "tail_without_end_call_s": 3.0,
     "min_after_last_shot_s": 1.0,
     "max_end_call_delay_s": 10.0,
+    "end_call_window_s": 25.0,
     "stage_card_s": 1.0,
     "title_card_s": 3.0,
     "closing_card_s": 3.0,

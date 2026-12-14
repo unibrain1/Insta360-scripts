@@ -59,9 +59,12 @@ def clip_start_utc(path):
 
 
 # ---------------------------------------------------------------- audio
-def extract_audio(src, wav, start=0.0):
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(start), "-i", str(src),
-                    "-vn", "-ac", "1", "-ar", str(SR), str(wav)], check=True)
+def extract_audio(src, wav, start=0.0, duration=None):
+    """The sound of a clip as a wav file, from start for duration seconds (to the end when duration is None)."""
+    cmd = ["ffmpeg", "-v", "error", "-y", "-ss", str(start), "-i", str(src)]
+    if duration is not None:
+        cmd += ["-t", f"{duration:.2f}"]
+    subprocess.run(cmd + ["-vn", "-ac", "1", "-ar", str(SR), str(wav)], check=True)
 
 
 def read_wav(path):
@@ -506,7 +509,13 @@ def analyze_clip(model_getter, src, stages, ov, cache, offset_s=0.0):
                         break
             if key not in cache:
                 wav2 = Path(tmp) / "b.wav"
-                extract_audio(src, wav2, start)
+                # The RO calls "If you are finished" soon after your last shot. A clip can run for 5 minutes
+                # (the camera is left on), so listen only to the part that can hold the call.
+                window = t.get("end_call_window_s")
+                # A later beep (within 60 s) could be the real start, so the window reaches its run too.
+                latest = max([last_shot] + [b + rec["time"] for b in beeps if 0 < b - beep <= 60 and b + rec["time"] <= length])
+                upto = min(length, latest + float(window)) if window else length
+                extract_audio(src, wav2, start, max(1.0, upto - start))
                 end_call, text, heard = find_end_call(model_getter(), wav2, start)
                 cache[key] = {"end": end_call, "text": text, "words": heard}
             end, a["text"] = cache[key]["end"], cache[key]["text"]
