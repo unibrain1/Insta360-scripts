@@ -42,6 +42,11 @@ DEFAULTS = {
         "shot_color": [255, 214, 10, 255],
         "text": {"time": "TIME", "shot": "SHOT", "split": "SPLIT", "no_shot_yet": "SHOT 0   SPLIT --"},
     },
+    "youtube": {
+        "privacy": "private", "playlist": "Shooting", "category_id": 17,
+        "hashtags": ["#uspsa"], "ipsc_hashtags": ["#ipsc"],
+        "division_hashtags": {"Open": ["#onlyshootopen", "#uspsaopen"]},
+    },
     "cards": {
         "dim_alpha": 150, "panel_color": [10, 10, 10, 235], "background_color": [8, 8, 8, 255],
         "title_color": [255, 255, 255, 255], "text_color": [255, 255, 255, 255],

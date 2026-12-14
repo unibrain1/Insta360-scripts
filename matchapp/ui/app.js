@@ -79,11 +79,27 @@ function banner() {
       cls = "ok";
       kids.push(el("b", {}, `Next: review ${inReview} match${inReview > 1 ? "es" : ""}`), line("1. Press Review clips on a match. Fix what you find."),
         line("2. Press Finalize. It makes the vertical videos and the match videos."),
-        el("div", { class: "row" }, el("button", { class: "primary", title: "One run: the matches go one after another", onclick: async () => { try { await api("/api/finalize_all", {}); } catch (e) { alert(e.message); } refresh(); } }, inReview > 1 ? `Finalize all ${inReview}` : "Finalize")));
+        el("div", { class: "row" },
+          el("button", { class: "primary", title: "One run: the matches go one after another", onclick: finalizeAll(false) }, inReview > 1 ? `Finalize all ${inReview}` : "Finalize"),
+          el("button", { title: "Finalize, then upload each horizontal match video to YouTube as a private video", onclick: finalizeAll(true) }, "Finalize and post to YouTube")),
+        ytLine());
     } else kids.push(el("b", {}, "Nothing to do"), line("Plug in the camera, or press Add folder.", "meta"));
   }
   b.className = cls;
   b.append(...kids);
+}
+
+// YouTube: the post buttons need a connection. This line shows the state and the Connect button.
+const finalizeAll = (post) => async () => {
+  try { await api("/api/finalize_all", post ? { post: true } : {}); } catch (e) { alert(e.message); }
+  refresh();
+};
+function ytLine() {
+  const y = STATE.youtube || {};
+  if (y.connected) return el("div", { class: "meta" }, "YouTube is connected. Videos go up as " + y.privacy + ".");
+  if (!y.client_file) return el("div", { class: "warn" }, "YouTube: the client file is missing. See the README, section YouTube.");
+  return el("div", { class: "row" }, el("span", { class: "warn" }, "YouTube is not connected."),
+    el("button", { class: "small", onclick: async () => { try { await api("/api/youtube/connect", {}); alert("Sign in with the Google window that opened. Then come back here."); } catch (e) { alert(e.message); } refresh(); } }, "Connect YouTube"));
 }
 
 // ---------------------------------------------------------------- review editor
@@ -291,8 +307,13 @@ function renderReview() {
     try { await api(`/api/match/${d.match}/finalize`, {}); } catch (e) { alert(e.message); return; }
     closeReview();
   } }, "Finalize");
-  if (running || d.state === "done") fin.disabled = true;
-  box.append(el("div", { class: "reviewbar" }, el("button", { onclick: closeReview }, "← Back"), el("b", {}, "Review: " + d.title), el("div", { class: "spacer" }), apply, fin));
+  const finYt = el("button", { title: "Finalize, then upload the horizontal match video to YouTube as a private video", onclick: async () => {
+    if (n && !confirm("You have changes that are not applied. Finalize now anyway? Press Apply first to include them.")) return;
+    try { await api(`/api/match/${d.match}/finalize`, { post: true }); } catch (e) { alert(e.message); return; }
+    closeReview();
+  } }, "Finalize and post to YouTube");
+  if (running || d.state === "done") { fin.disabled = true; finYt.disabled = true; }
+  box.append(el("div", { class: "reviewbar" }, el("button", { onclick: closeReview }, "← Back"), el("b", {}, "Review: " + d.title), el("div", { class: "spacer" }), apply, fin, finYt));
   box.append(el("p", { class: "hint" }, "Play a clip, then fix it. Changes wait until you press Apply. Apply renders only the clips that changed. When the clips look right, press Finalize: it makes the vertical videos and the match videos."));
   // All clips that are not used, from every day, in one collapsed section at the top.
   const unused = d.folders.flatMap(f => f.other.map(c => ({ folder: f.name, c })));
@@ -328,10 +349,13 @@ function card(m) {
   } else if (m.state === "review") {
     act.push(el("button", { class: "primary", onclick: () => openReview(m.id) }, "Review clips"));
     act.push(el("button", { title: "Make the vertical videos and the match videos", onclick: post(`/api/match/${m.id}/finalize`) }, "Finalize"));
+    act.push(el("button", { title: "Finalize, then upload the horizontal match video to YouTube as a private video", onclick: post(`/api/match/${m.id}/finalize`, { post: true }) }, "Finalize and post to YouTube"));
     act.push(el("button", { class: "small", title: "Check the clips again and render only what changed", onclick: post(`/api/match/${m.id}/reprocess`) }, "Process again"));
     act.push(el("button", { class: "small", title: "Remove the captured PractiScore data and start this match again", onclick: forget(m.id) }, "Start over"));
   } else if (m.state === "done" || m.state === "error") {
     act.push(el("button", { class: "primary", onclick: () => openReview(m.id) }, "Review clips"));
+    if (m.state === "done") act.push(el("button", { class: "small", title: m.youtube ? "Upload the match video again as a new private video" : "Upload the horizontal match video to YouTube as a private video",
+      onclick: post(`/api/match/${m.id}/youtube`, m.youtube ? { again: true } : {}) }, m.youtube ? "Post to YouTube again" : "Post to YouTube"));
     act.push(el("button", { class: "small", onclick: post(`/api/match/${m.id}/reprocess`) }, "Process again"));
     act.push(el("button", { class: "small", title: "Remove the captured PractiScore data and start this match again", onclick: forget(m.id) }, "Start over"));
   }
@@ -349,6 +373,8 @@ function card(m) {
         `Stage videos: ${m.stages.found} of ${m.stages.total} stages`, m.stages.missing.length ? ` · none for ${ranges(m.stages.missing)}` : "", m.stages.chrono && m.stages.chrono.length ? ` · chrono ${ranges(m.stages.chrono)} needs no video` : "") : "",
       m.suggest ? el("div", { class: "meta" }, "PractiScore: " + shortName(m.suggest.name) + " · " + prettyDate(m.suggest.date)) : "",
       m.message ? el("div", { class: "meta" }, m.message) : "",
+      m.youtube ? el("div", { class: m.youtube.warning ? "warn" : "ok" }, `On YouTube (${m.youtube.privacy}): `, el("a", { href: m.youtube.studio, target: "_blank" }, "open in Studio"), ` · ${m.youtube.title}`, m.youtube.warning ? ` · ${m.youtube.warning}` : "") : "",
+      m.youtube_error ? el("div", { class: "warn" }, "YouTube failed: " + m.youtube_error) : "",
       folders),
     el("div", { class: "actions" }, act));
 }
@@ -375,7 +401,8 @@ function render() {
   const phases = {
     check: `Step 1 of ${p.steps}: checking clips for a start beep. ${p.step_done} of ${p.step_total} checked.`,
     render: `Step 2 of ${p.steps}: making ${p.mode === "first" ? "the horizontal" : "the vertical"} stage videos. ${p.step_done} of ${p.step_total} finished.`,
-    build: "Step 3 of 3: building the match videos (horizontal and vertical).",
+    build: "Step 3 of " + p.steps + ": building the match videos (horizontal and vertical).",
+    upload: `Step ${p.steps} of ${p.steps}: uploading to YouTube (private). ${p.step_done} of ${p.step_total} MB.`,
   };
   document.getElementById("progressStep").textContent = p.running ? (phases[p.phase] || "Starting…") : "";
   const log = document.getElementById("log"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;

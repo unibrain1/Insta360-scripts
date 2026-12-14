@@ -158,6 +158,27 @@ The app also keeps `edited/_app/run.log` (every line of every run) and `edited/_
 
 `cut_reframe.py` makes the stage videos. `build_match.py` joins them into the match videos.
 
+### YouTube
+
+Finalize has a second button: **Finalize and post to YouTube**. After the match videos are built, it uploads the horizontal match video as a **private** video. A private video is the draft: the API cannot make a Studio draft. Open it in YouTube Studio, check it, then set it to Public. A done match also has a **Post to YouTube** button. The vertical videos are not uploaded.
+
+What the upload sets (from the way the channel is used):
+
+- Title: `2026-09-12 Club A` for one day. `2026 Racegun Nationals` for a multi-day match (the combined video).
+- Description: your division and overall result, a link to the PractiScore results, then the hashtags.
+- Playlist `Shooting`. Not made for kids. Category Sports.
+- A multi-day match posts the combined video only.
+
+Set up once:
+
+1. In Google Cloud, make a project. Enable **YouTube Data API v3**.
+2. Make an OAuth consent screen (External). Add yourself as a test user.
+3. Make an OAuth client of type **Desktop app**. Download its JSON file.
+4. Save the file as `edited/_app/youtube_client_secret.json`.
+5. In the app, press **Connect YouTube** and sign in. The token is saved in `edited/_app/youtube_token.json` (only you can read it). A project in Testing mode makes the token expire after 7 days. Press Connect YouTube again then.
+
+Settings are in the `youtube` block of `config.json`: `privacy`, `playlist`, `category_id`, `hashtags`, `ipsc_hashtags`, `division_hashtags`. Command line: `youtube.py preview <folder>` prints the title and description. `youtube.py upload <folder>` uploads a one-day match.
+
 ### Security
 
 The app listens on `127.0.0.1` only. Each call needs a token. Only the pinned extension can call it from a browser. The page cannot be shown in a frame of another site.

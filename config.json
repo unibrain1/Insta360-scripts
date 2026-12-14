@@ -76,6 +76,16 @@
     "text": {"time": "TIME", "shot": "SHOT", "split": "SPLIT", "no_shot_yet": "SHOT 0   SPLIT --"}
   },
 
+  "youtube": {
+    "_help": "Match videos go up as a private video (the draft). Open it in YouTube Studio, check it, then set it to Public. playlist: the title of one of your playlists (empty: none). hashtags: the last line of the description. ipsc_hashtags replace them when the match name has IPSC. division_hashtags add tags for one division.",
+    "privacy": "private",
+    "playlist": "Shooting",
+    "category_id": 17,
+    "hashtags": ["#uspsa"],
+    "ipsc_hashtags": ["#ipsc"],
+    "division_hashtags": {"Open": ["#onlyshootopen", "#uspsaopen"]}
+  },
+
   "cards": {
     "dim_alpha": 150,
     "panel_color": [10, 10, 10, 235],

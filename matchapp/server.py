@@ -34,6 +34,7 @@ import grouping  # noqa: E402
 import pipeline  # noqa: E402
 import review  # noqa: E402
 import settings  # noqa: E402
+import youtube  # noqa: E402
 
 CFG = settings.CFG
 SCRIPTS = HERE.parent
@@ -192,7 +193,8 @@ def public_state(q):
         out.append({**m, "folders": folders, "combined": len(m["folders"]) > 1,
                     "suggest": suggest_for(q, m) if m["state"] == "needs_data" else None,
                     "stages": {k: v for k, v in summ.items() if k != "per_folder"} if summ else None})
-    return {"matches": out, "progress": PROGRESS, "shooter": CFG["shooter"], "active": q.get("active", ""), "capture": CAPTURE}
+    return {"matches": out, "progress": PROGRESS, "shooter": CFG["shooter"], "active": q.get("active", ""), "capture": CAPTURE,
+            "youtube": {"connected": youtube.connected(), "client_file": youtube.SECRET_FILE.exists(), "privacy": youtube.Y["privacy"]}}
 
 
 # ---------------------------------------------------------------- review editor
@@ -480,6 +482,41 @@ def _kill_group(pg):
         pass
 
 
+def post_to_youtube(m):
+    """Upload the horizontal match video as a Private video. Save the result in the match. Return an error text or ""."""
+    PROGRESS.update(phase="upload", step_done=0, step_total=0)
+
+    def prog(done, total):
+        PROGRESS.update(step_done=int(done / 1e6), step_total=int(total / 1e6))
+    try:
+        rec = youtube.post_match(m["title"], m["folders"], m.get("url", ""), safe_name, prog, STOP, log)
+    except (youtube.YouTubeError, OSError) as e:
+        m["youtube_error"] = str(e)
+        log(f"YouTube failed: {e}")
+        return str(e)
+    m["youtube"] = rec
+    m.pop("youtube_error", None)
+    return ""
+
+
+def post_only(mid):
+    """Upload the match video of a finished match. Used by the Post to YouTube button."""
+    STOP.clear()
+    with LOCK:
+        PROGRESS.update(running=True, current="", match_no=1, matches_total=1, phase="upload", step_done=0, step_total=0, mode="post", steps=1)
+    try:
+        q = load_queue()
+        m = find_match(q, mid)
+        PROGRESS.update(current=m["title"])
+        err = post_to_youtube(m)
+        m["message"] = f"YouTube failed: {err}" if err else "On YouTube as a private video."
+        save_queue(q)
+        notify("YouTube", f"{m['title']}: {'failed' if err else 'uploaded (private)'}")
+    finally:
+        with LOCK:
+            PROGRESS.update(running=False, current="", phase="", step_done=0, step_total=0, mode="")
+
+
 def process_all(force=False):
     """Process every match that has a mode in m["process"].
 
@@ -503,7 +540,7 @@ def process_all(force=False):
             m["state"], m["message"], m["process"] = "processing", "", False
             m.pop("mode", None)
             save_queue(q)
-            PROGRESS.update(current=m["title"], mode=mode, steps=2 if first else 3)
+            PROGRESS.update(current=m["title"], mode=mode, steps=2 if first else (4 if m.get("post_youtube") else 3))
             log(f"=== {m['title']} ({'first pass: horizontal videos' if first else 'final: vertical videos and match videos'})")
             ok = True
             outs = []
@@ -543,6 +580,10 @@ def process_all(force=False):
                 m["state"], m["message"], m["finalized"] = "review", f"Horizontal videos ready {when}. Review them, then press Finalize.", False
             else:
                 m["state"], m["message"], m["finalized"] = "done", f"Finished {when}", True
+            if ok and not first and not STOP.is_set() and m.pop("post_youtube", False):
+                err = post_to_youtube(m)
+                m["message"] = f"Finished {when}. " + (f"YouTube failed: {err}" if err else "On YouTube as a private video.")
+            m.pop("post_youtube", None)
             save_queue(q)
             notify("Match video", f"{m['title']}: {'ready to review' if ok and first else 'done' if ok else 'failed'}")
     finally:
@@ -870,8 +911,21 @@ class Handler(BaseHTTPRequestHandler):
                 for other in q["matches"]:
                     other["process"] = False
                 m["process"] = "final"
+                m["post_youtube"] = bool(body.get("post"))
+                if m["post_youtube"]:
+                    youtube.access_token()      # refuse now, before a long render, when YouTube is not connected
                 save_queue(q)
                 threading.Thread(target=process_all, args=(False,), daemon=True).start()
+            elif act == "youtube":
+                if PROGRESS["running"]:
+                    raise ValueError("Processing is already running")
+                if m["state"] != "done":
+                    raise ValueError("Finalize this match first")
+                youtube.access_token()
+                if m.get("youtube") and not body.get("again"):
+                    raise ValueError("This match is already on YouTube")
+                save_queue(q)
+                threading.Thread(target=post_only, args=(m["id"],), daemon=True).start()
             elif act == "split":
                 folder = body["folder"]
                 m["folders"].remove(folder)
@@ -915,13 +969,19 @@ class Handler(BaseHTTPRequestHandler):
             todo = [m for m in q["matches"] if m["state"] == "review" and all(has_data(f) for f in m["folders"])]
             if not todo:
                 raise ValueError("No match is ready to finalize")
+            if body.get("post"):
+                youtube.access_token()          # refuse now, before a long render, when YouTube is not connected
             for other in q["matches"]:
                 other["process"] = False
             for m in todo:
                 m["state"], m["pending"], m["process"] = "ready", [], "final"
+                m["post_youtube"] = bool(body.get("post"))
             save_queue(q)
             threading.Thread(target=process_all, args=(False,), daemon=True).start()
             return {"ok": True, "matches": len(todo)}
+        if path == "/api/youtube/connect":
+            url, _t = youtube.authorize()
+            return {"ok": True, "url": url}
         if path == "/api/stop":
             if not PROGRESS["running"]:
                 raise ValueError("Nothing is running")
