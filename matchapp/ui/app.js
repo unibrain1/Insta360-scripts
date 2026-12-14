@@ -342,6 +342,9 @@ function card(m) {
     el("div", { class: "main" },
       el("div", {}, el("span", { class: "title" }, m.title), " ", el("span", { class: `chip ${m.state}` }, LABEL[m.state] || m.state)),
       m.url ? el("div", { class: "meta" }, m.url) : "",
+      m.stages && m.stages.unused ? el("div", { class: m.stages.unused_reviewed === m.stages.unused ? "ok" : "warn" },
+        m.stages.unused_reviewed === m.stages.unused ? `✓ All ${m.stages.unused} unused clip${m.stages.unused > 1 ? "s" : ""} reviewed`
+          : `Unused clips: ${m.stages.unused_reviewed} of ${m.stages.unused} reviewed`) : "",
       m.stages ? el("div", { class: m.stages.found < m.stages.total ? "warn" : "ok" },
         `Stage videos: ${m.stages.found} of ${m.stages.total} stages`, m.stages.missing.length ? ` · none for ${ranges(m.stages.missing)}` : "", m.stages.chrono && m.stages.chrono.length ? ` · chrono ${ranges(m.stages.chrono)} needs no video` : "") : "",
       m.suggest ? el("div", { class: "meta" }, "PractiScore: " + shortName(m.suggest.name) + " · " + prettyDate(m.suggest.date)) : "",

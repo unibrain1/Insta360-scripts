@@ -157,8 +157,25 @@ def stage_summary(m):
                 if str(st.get("stage_scoretype", "")).lower() == "chrono":
                     chrono.add(int(st["stage_number"]))
     total -= chrono          # a chrono stage has no shots and no video
+    # Clips that are not used: how many you have looked at (marked not a stage run, or given a stage)
+    unused = reviewed = 0
+    for f in m["folders"]:
+        meta = pipeline.meta_dir(EDITED / f)
+        st = pipeline.read_json(meta / "state.json", {})
+        ov = pipeline.read_json(meta / "overrides.json", {})
+        for name, c in st.get("clips", {}).items():
+            a = c.get("analysis", {})
+            if a.get("status", "").startswith("ok") and "stage" not in ov.get(name, {}):
+                continue
+            if a.get("status", "").startswith("skipped"):
+                continue
+            unused += 1
+            o = ov.get(name, {})
+            if o.get("not_stage") or "stage" in o or a.get("black") or a.get("status", "").startswith("not a stage run"):
+                reviewed += 1
     return {"found": len(found & total) if total else len(found), "total": len(total),
-            "missing": sorted(total - found), "chrono": sorted(chrono), "per_folder": per}
+            "missing": sorted(total - found), "chrono": sorted(chrono), "per_folder": per,
+            "unused": unused, "unused_reviewed": reviewed}
 
 
 def public_state(q):
