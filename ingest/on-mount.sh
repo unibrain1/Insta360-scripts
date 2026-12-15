@@ -13,6 +13,8 @@ LOG="$SCRIPT_DIR/ingest.log"
 STATE="${TMPDIR:-/tmp}/insta360-ingest.handled"
 
 CAMERAS=("INSTA360X4" "Insta360GO3")
+# ingest.local.sh can change CAMERAS (see ingest.local.example.sh).
+[[ -f "$SCRIPT_DIR/ingest.local.sh" ]] && source "$SCRIPT_DIR/ingest.local.sh"
 
 log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "[on-mount] $*" >> "$LOG"; }
 

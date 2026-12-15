@@ -1,4 +1,4 @@
-#!/opt/homebrew/Cellar/openai-whisper/20250625_8/libexec/bin/python
+#!/usr/bin/env python3
 """Local app for the match video workflow. It listens on 127.0.0.1 only.
 
   server.py [--port 8765]
@@ -550,7 +550,7 @@ def process_all(force=False):
                 out = EDITED / f
                 log(f"Stage videos for {f}")
                 PROGRESS.update(phase="", step_done=0, step_total=0)
-                cmd = [str(SCRIPTS / "cut_reframe.py"), str(folder_path(q, f)), "--out", str(out)]
+                cmd = [PYTHON, str(SCRIPTS / "cut_reframe.py"), str(folder_path(q, f)), "--out", str(out)]
                 cmd += ["--orientation", "horizontal"] if first else []
                 cmd += ["--force"] if force else []
                 if run_cmd(cmd, count_clips(folder_path(q, f))) != 0:
@@ -559,7 +559,7 @@ def process_all(force=False):
             if ok and not first and not STOP.is_set():
                 log("Building the match video")
                 PROGRESS.update(phase="build", step_done=0, step_total=0)
-                cmd = [str(SCRIPTS / "build_match.py")] + outs
+                cmd = [PYTHON, str(SCRIPTS / "build_match.py")] + outs
                 if len(outs) > 1:
                     cmd += ["--combined-dir", str(EDITED / safe_name(m["title"]))]
                 if run_cmd(cmd) != 0:

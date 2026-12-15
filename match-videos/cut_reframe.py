@@ -1,4 +1,4 @@
-#!/opt/homebrew/Cellar/openai-whisper/20250625_8/libexec/bin/python
+#!/usr/bin/env python3
 """Cut Insta360 Go 3 match clips, stabilize them with Gyroflow, and draw the shot overlay.
 
 Usage:
@@ -19,7 +19,7 @@ Your changes for a clip go in OUT/match_data/overrides.json, for example
   {"PRO_VID_x.mp4": {"end_pad": 3}}   (end 3 seconds later)   {"PRO_VID_x.mp4": {"start_pad": -1}}   (start 1 second earlier)
 
 All timing, framing and overlay settings are in config.json.
-Use the Python of the openai-whisper install. It has numpy, Pillow and whisper.
+Run it with ./py cut_reframe.py. The py script finds the Python of the openai-whisper install. It has numpy, Pillow and whisper.
 """
 import argparse
 import sys

@@ -11,11 +11,26 @@ The two apps share no code. The ingest app can start the Match videos app when i
 
 Only this repo folder is in git. Log files and your local settings (`match-videos/config.json`, `ingest/ingest.local.sh`) are not.
 
+## Quick start
+
+```sh
+brew install rsync ffmpeg openai-whisper
+brew install --cask gyroflow
+```
+
+1. Put this repo folder inside your Insta360 folder, for example `~/Movies/Insta360/scripts`.
+2. **Ingest app:** copy `ingest/ingest.local.example.sh` to `ingest/ingest.local.sh` and set your drives. Then install the LaunchAgent. See [ingest/README.md](ingest/README.md).
+3. **Match videos app:** copy `match-videos/config.example.json` to `match-videos/config.json`. Then install the Chrome extension and run `match-videos/launch.sh`. See [match-videos/README.md](match-videos/README.md).
+
+The ingest app is optional. You can put clips in `by_date/<date> - <label>` by hand.
+
 ## Requirements
 
 - macOS and Google Chrome.
-- Ingest app: Homebrew rsync 3.x.
-- Match videos app: [Gyroflow](https://gyroflow.xyz) (stabilization and framing), ffmpeg, the Python of the `openai-whisper` install, and a PractiScore account. See [match-videos/README.md](match-videos/README.md).
+- Ingest app: rsync 3.x.
+- Match videos app: Gyroflow (stabilization and framing), ffmpeg, openai-whisper (a local speech model, no account), and a PractiScore account. USPSA shooters only.
+- Optional: Claude Code, for the Suggest box in the review screen.
+- No AI service, account or API key is needed to run the apps.
 
 ## Where the repo goes
 

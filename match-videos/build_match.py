@@ -1,4 +1,4 @@
-#!/opt/homebrew/Cellar/openai-whisper/20250625_8/libexec/bin/python
+#!/usr/bin/env python3
 """Build the complete match video from the stage videos.
 
 Usage:
@@ -14,7 +14,7 @@ The video: title card, the stage videos in the order shot, closing card.
 Each stage video already ends with its stage card. Between stages the picture fades to
 black and fades back in. The whole video fades in from black and out to black.
 Timing, colors and card text come from config.json.
-Use the Python of the openai-whisper install (it has Pillow).
+Run it with ./py build_match.py. The py script finds the Python of the openai-whisper install (it has Pillow).
 """
 import argparse
 import json

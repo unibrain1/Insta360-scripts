@@ -5,37 +5,38 @@
 INGEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_DIR="$(cd "$INGEST_DIR/../.." && pwd)"
 BY_DATE_DIR="$BASE_DIR/by_date"
-MEDIA_DEST="/Volumes/Media/Insta360/by_date"
-# Your NAS name and share go in ingest.local.sh (next to this file, not in git).
-# Without them the NAS sync is skipped. Example ingest.local.sh:
-#   NAS_HOST="nas.example.com"
-#   NAS_SHARE="MediaArchive"
+
+# ── settings ──────────────────────────────────────────────────────────────────
+# These are the defaults. To change one, set it in ingest.local.sh (next to this
+# file, not in git). ingest.local.example.sh shows every setting.
+# Without MEDIA_VOLUME the Media sync is skipped. Without NAS_HOST the NAS sync is skipped.
+MEDIA_VOLUME=""
 NAS_HOST=""
 NAS_SHARE=""
+# The volume names of the cameras when they are connected.
+CAMERAS=("INSTA360X4" "Insta360GO3")
+# The labels that the script offers for a new date. Keep "Other" last: it asks for a free label.
+SUBTITLE_OPTIONS=("Match" "Practice" "Other")
+# rsync 3.x is needed. Apple's rsync 2.6.9 is too old. Empty: find it.
+RSYNC_BIN=""
 [[ -f "$INGEST_DIR/ingest.local.sh" ]] && source "$INGEST_DIR/ingest.local.sh"
+MEDIA_DEST=""
+[[ -n "$MEDIA_VOLUME" ]] && MEDIA_DEST="$MEDIA_VOLUME/Insta360/by_date"
+if [[ -z "$RSYNC_BIN" ]]; then
+    for _r in /opt/homebrew/bin/rsync /usr/local/bin/rsync "$(command -v rsync)"; do
+        [[ -x "$_r" ]] && RSYNC_BIN="$_r" && break
+    done
+fi
 # macOS can add a suffix to the mount point (for example /Volumes/MediaArchive-1),
 # so find_nas_mount looks up the real mount point. NAS_MOUNT and NAS_DEST are
 # set after that lookup, in the sync section.
 NAS_SUBDIR="Insta360/by_date"
 LOG="$INGEST_DIR/ingest.log"
 
-# Homebrew rsync 3.x — Apple's bundled 2.6.9 lacks --out-format
-RSYNC_BIN="/opt/homebrew/bin/rsync"
-
-CAMERAS=("INSTA360X4" "Insta360GO3")
-
 # Date folders older than this many months can be removed from this Mac after
 # the sync. The script asks first, and only removes folders that are on both
 # Media and the NAS.
 KEEP_MONTHS=3
-
-SUBTITLE_OPTIONS=(
-    "Club A"
-    "Club B"
-    "Club C"
-    "Club D"
-    "Other"
-)
 
 # ── rsync options ─────────────────────────────────────────────────────────────
 # -rt instead of -a: skips chown/chgrp/chmod, which SMB remaps anyway.
@@ -215,9 +216,9 @@ say "Insta360 Ingest"
 say "========================================${NC}"
 log "Starting ingest"
 
-if [[ ! -x "$RSYNC_BIN" ]]; then
-    say "${RED}rsync not found at $RSYNC_BIN — install with: brew install rsync${NC}"
-    log "ERROR rsync missing at $RSYNC_BIN"
+if [[ ! -x "$RSYNC_BIN" ]] || ! "$RSYNC_BIN" --version | head -1 | grep -q 'version 3'; then
+    say "${RED}rsync 3.x not found (found: ${RSYNC_BIN:-none}) — install with: brew install rsync${NC}"
+    log "ERROR rsync 3.x missing (${RSYNC_BIN:-none})"
     exit 1
 fi
 
@@ -330,15 +331,15 @@ media_out=""; media_rc=""; nas_out=""; nas_rc=""
 
 NAS_MOUNT=$(find_nas_mount)
 
-if [[ -d "/Volumes/Media" ]]; then
+if [[ -n "$MEDIA_VOLUME" && -d "$MEDIA_VOLUME" ]]; then
     say "${BLUE}[$(date '+%H:%M:%S')] Media sync started...${NC}"
     log "Starting Media sync"
     media_out=$(mktemp); media_rc=$(mktemp)
     run_sync "$BY_DATE_DIR/" "$MEDIA_DEST/" "$media_out" "$media_rc" &
     media_pid=$!
 else
-    say "${YELLOW}Media volume not mounted — skipping sync.${NC}"
-    log "Media volume not mounted, skipped"
+    say "${YELLOW}No Media volume set or not mounted — skipping the Media sync.${NC}"
+    log "Media volume not set or not mounted, skipped"
 fi
 
 nas_skipped=""

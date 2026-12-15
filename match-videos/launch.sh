@@ -4,7 +4,7 @@
 #        launch.sh --stop      Stop the match app.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PORT=8765
-PY=/opt/homebrew/Cellar/openai-whisper/20250625_8/libexec/bin/python
+PY="$("$HERE/py" --which)" || exit 1
 if [ "$1" = "--stop" ]; then
     # Find the server by its port. Stop it only when it is the match app.
     pids=$(lsof -ti "tcp:$PORT" -sTCP:LISTEN 2>/dev/null)

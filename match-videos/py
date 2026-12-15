@@ -1,0 +1,20 @@
+#!/bin/bash
+# Run the Python that has numpy, Pillow and whisper (the Python of the openai-whisper install).
+# Usage: ./py cut_reframe.py ARGS...    Run a script with that Python.
+#        ./py --which                   Print the path of that Python.
+# To use another Python, set WHISPER_PYTHON to its path.
+if [ -n "$WHISPER_PYTHON" ]; then
+    PY="$WHISPER_PYTHON"
+elif command -v brew >/dev/null 2>&1 && [ -x "$(brew --prefix openai-whisper 2>/dev/null)/libexec/bin/python" ]; then
+    PY="$(brew --prefix openai-whisper)/libexec/bin/python"
+else
+    echo "Python with whisper not found. Run: brew install openai-whisper" >&2
+    echo "Or set WHISPER_PYTHON to a Python that has numpy, Pillow and whisper." >&2
+    exit 1
+fi
+if [ ! -x "$PY" ]; then
+    echo "Python not found or not executable: $PY" >&2
+    exit 1
+fi
+if [ "$1" = "--which" ]; then echo "$PY"; exit 0; fi
+exec "$PY" "$@"

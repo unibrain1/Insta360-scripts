@@ -2,7 +2,27 @@
 
 Turns USPSA match clips into stabilized stage videos and one match video, using your PractiScore data. It has a web app, a Chrome extension, and command line tools.
 
-Needs macOS, Google Chrome, Gyroflow (`/Applications/Gyroflow.app`), ffmpeg, and a PractiScore account that you can sign in to in Chrome. The scripts use the Python of the `openai-whisper` install (numpy, Pillow, whisper). `launch.sh` names its path.
+Needs macOS, Google Chrome, [Gyroflow](https://gyroflow.xyz), ffmpeg, a PractiScore account, and the `openai-whisper` Homebrew package. See "Install" below.
+
+This app is for USPSA shooters. It reads your scores from PractiScore and finds the stage in each clip from the start beep and the range officer's "If you are finished…" call. It expects Insta360 Go 3 clips named `PRO_VID_*.mp4`.
+
+## Install
+
+```sh
+brew install ffmpeg openai-whisper
+brew install --cask gyroflow
+```
+
+- `openai-whisper` is a speech model that runs on your Mac. It needs no account and no API key. It downloads its model (a few hundred MB) the first time that a clip is checked. Its Python also has numpy and Pillow, which the tools need.
+- `./py` finds that Python. Run every tool with it, for example `./py cut_reframe.py`. If you installed whisper another way, set `WHISPER_PYTHON` to the path of a Python that has numpy, Pillow and whisper.
+- The tools read clips from `by_date` and write to `edited`. These folders are next to the repo folder. Each folder in `by_date` is named `<date> - <label>`. The ingest app makes them.
+- Copy `config.example.json` to `config.json` and set your member number and name (see Settings below).
+
+Then do "Set up once" below.
+
+### Optional: Claude Code for the Suggest box
+
+The **Suggest** box in the review screen turns a request in words ("end 3 seconds later") into clip settings. It runs the `claude` command (Claude Code, model `claude-haiku-5-5`). Without Claude Code installed, the box shows an error. Everything else works without it. You can set the same values with the steppers or in `overrides.json`.
 
 The tools read clips from `by_date` and write to `edited`. These folders are next to the repo folder. See the root [README](../README.md).
 
@@ -28,7 +48,7 @@ The `framing` and `video` sections of `config.json` set the result (see Settings
 2. **Scan my profile** reads your match list from PractiScore. The app matches each folder to a match from the clip dates and the title. It runs by itself when the panel opens.
 3. **Capture** (or **Capture all**) reads the match data and your places from PractiScore. The app checks the dates of your own scores against the clip dates. A mismatch holds the capture until you press **Save anyway** or **Cancel**.
 4. **Process** is the first pass. It makes the horizontal stage videos only. Each match then shows **Ready to review**.
-5. **Review clips** shows every clip with a preview. Change the start or the end with the `− value +` steppers (0.25 s steps), type a fix in words and press **Suggest**, or remove a clip. Press **Apply** to render only the clips that changed. The card of a match shows "Stage videos: N of M stages" and how many unused clips you have reviewed.
+5. **Review clips** shows every clip with a preview. Change the start or the end with the `− value +` steppers (0.25 s steps), type a fix in words and press **Suggest** (optional, needs Claude Code), or remove a clip. Press **Apply** to render only the clips that changed. The card of a match shows "Stage videos: N of M stages" and how many unused clips you have reviewed.
 6. **Finalize** makes the vertical stage videos and the match videos (horizontal and vertical). A multi-day match also gets one combined video. Output: `edited/<folder>/Match - horizontal.mp4` and `Match - vertical.mp4`.
 
 **Skip** removes a folder from the run. **Start over** removes the captured data of a match. **Process again** runs a finished match again.
@@ -122,8 +142,8 @@ The app also keeps `edited/_app/run.log` (every line of every run) and `edited/_
 ### Command line
 
 ```sh
-./cut_reframe.py "by_date/<folder>" [--orientation horizontal|vertical|both] [--only CLIP.mp4] [--force] [--dry-run]
-./build_match.py "edited/<folder>" [more folders] [--combined-dir DIR]
+./py cut_reframe.py "by_date/<folder>" [--orientation horizontal|vertical|both] [--only CLIP.mp4] [--force] [--dry-run]
+./py build_match.py "edited/<folder>" [more folders] [--combined-dir DIR]
 ```
 
 `cut_reframe.py` makes the stage videos. `build_match.py` joins them into the match videos.
