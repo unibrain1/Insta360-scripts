@@ -11,6 +11,22 @@ The two apps share no code. The ingest app can start the Match videos app when i
 
 Only this repo folder is in git. Log files and your local settings (`match-videos/config.json`, `ingest/ingest.local.sh`) are not.
 
+## Before you start
+
+- This is a personal tool. It comes as is, under the [MIT license](LICENSE). It has no support.
+- It is not made by or connected to Insta360, PractiScore, Gyroflow, USPSA or Anthropic.
+- The Match videos app reads your scores from PractiScore through your own signed-in Chrome session. It does not use an official API. Check the PractiScore terms before you use it.
+- It was tested on one Mac, with an Insta360 Go 3 and an X4, and with Gyroflow 1.7.1. Other setups may need changes.
+
+### Known limits
+
+- macOS only.
+- USPSA matches only. The scores come from PractiScore.
+- Clips must be named `PRO_VID_*.mp4` (the Go 3 naming).
+- Speech recognition is English only (the `small.en` model, which you can change in `config.json`).
+- The camera time zone is set to `America/Los_Angeles`. Change `matching.camera_time_zone` in `config.json`, or the clips will not match your scores.
+- A Google project in Testing mode makes the YouTube sign-in expire after 7 days. Press **Connect YouTube** again then.
+
 ## Install and run
 
 1. **Clone the repo** into your Insta360 folder. Both apps find `by_date` and `edited` next to the repo folder.
@@ -42,6 +58,17 @@ The ingest app is optional. You can put clips in `by_date/<date> - <label>` by h
 - Match videos app: Gyroflow (stabilization and framing), ffmpeg, openai-whisper (a local speech model, no account), and a PractiScore account. USPSA shooters only.
 - Optional: Claude Code, for the Suggest box in the review screen.
 - No AI service, account or API key is needed to run the apps.
+
+## Layout
+
+```
+Insta360/                 the folder that holds everything
+├── by_date/              raw clips, one folder per day: "<date> - <label>"
+├── edited/               stage videos, match videos, and the app data
+└── scripts/              this repo
+    ├── ingest/           the Ingest app (shell scripts, LaunchAgent)
+    └── match-videos/     the Match videos app (Python tools, web app, Chrome extension)
+```
 
 ## Where the repo goes
 

@@ -28,7 +28,7 @@ cp config.example.json config.json
 
 - `openai-whisper` is a speech model that runs on your Mac. It needs no account and no API key. It downloads its model (a few hundred MB) the first time that a clip is checked. Its Python also has numpy and Pillow, which the tools need.
 - `./py` finds that Python. Run every tool with it, for example `./py cut_reframe.py`. If you installed whisper another way, set `WHISPER_PYTHON` to the path of a Python that has numpy, Pillow and whisper.
-- Edit `config.json`: set your member number and name (see Settings below). Git ignores this file.
+- Edit `config.json`: set your member number and name, and set `matching.camera_time_zone` to the time zone of your camera (see Settings below). The default is `America/Los_Angeles`. A wrong time zone stops the clips from matching your scores. Git ignores this file.
 - Each folder in `by_date` is named `<date> - <label>`. The ingest app makes them. You can also make them by hand.
 - Optional: install Claude Code for the **Suggest** box in the review screen. It turns a request in words ("end 3 seconds later") into clip settings. It runs the `claude` command (model `claude-haiku-5-5`). Without Claude Code, the box shows an error. Everything else works without it. You can set the same values with the steppers or in `overrides.json`.
 
@@ -52,6 +52,19 @@ The extension has a fixed ID (`onnpfckngiabdiaekhfeebakkllmkdgb`). Reload it at 
 8. **Finalize** makes the vertical stage videos and the match videos (horizontal and vertical). A multi-day match also gets one combined video. Output: `edited/<folder>/Match - horizontal.mp4` and `Match - vertical.mp4`.
 
 **Skip** removes a folder from the run. **Start over** removes the captured data of a match. **Process again** runs a finished match again.
+
+## How it works
+
+For each match, the tools do these steps:
+
+1. **Group.** `matchapp/grouping.py` puts the `by_date` folders of one match together, by date and by title. The Chrome extension reads your match list and your scores from PractiScore. The app matches each folder to a match.
+2. **Find the stage.** For each clip, `pipeline.py` finds the start beep in the sound. It matches the clip to a stage with the clip time and the shot sounds, checked against your PractiScore scores. It finds the end call ("If you are finished…") with Whisper, and uses it to set the end of the cut.
+3. **Cut and stabilize.** `cut_reframe.py` cuts from 1 second before the beep to just before the end call. Gyroflow stabilizes and levels the clip.
+4. **Add the overlay.** The tools draw the timer and the shot overlay from your shot times. They add a stage card and freeze the last frame. `cards.py` draws the cards.
+5. **Build.** `build_match.py` joins the stage videos with the title card and the closing card into the match video. A multi-day match also gets one combined video.
+6. **Upload (optional).** `youtube.py` uploads the match video as a private video.
+
+You can check and fix each clip in the review screen before the last build. `matchapp/server.py` is the web app, and `matchapp/review.py` is the review screen. `settings.py` reads `config.json`.
 
 ### Stabilization and framing: Gyroflow
 
@@ -87,7 +100,7 @@ Copy `config.example.json` to `config.json` and change the values. Git ignores `
 |---|---|
 | `shooter` | Your member number and name. |
 | `paths` | by_date, edited, Gyroflow and the font. |
-| `matching` | The camera time zone, the speech model, the time gaps, the end-call prompt. |
+| `matching` | The camera time zone (change it), the speech model (`small.en` is English only), the time gaps, the end-call prompt. |
 | `timing` | Seconds kept before the beep, after the last shot, fades, card lengths. |
 | `framing` | Gyroflow smoothing, horizon lock, look-down angle. |
 | `video` | Frame rate, sizes, and the speed settings below. |
