@@ -8,28 +8,50 @@ This app is for USPSA shooters. It reads your scores from PractiScore and finds 
 
 ## Install
 
+### 1. Clone the repo
+
+Put the repo folder inside your Insta360 folder. The tools read clips from `by_date` and write to `edited`. Both folders are next to the repo folder.
+
+```sh
+cd ~/Movies/Insta360
+git clone https://github.com/unibrain1/Insta360-scripts.git scripts
+```
+
+### 2. Install the tools
+
 ```sh
 brew install ffmpeg openai-whisper
 brew install --cask gyroflow
+cd ~/Movies/Insta360/scripts/match-videos
+cp config.example.json config.json
 ```
 
 - `openai-whisper` is a speech model that runs on your Mac. It needs no account and no API key. It downloads its model (a few hundred MB) the first time that a clip is checked. Its Python also has numpy and Pillow, which the tools need.
 - `./py` finds that Python. Run every tool with it, for example `./py cut_reframe.py`. If you installed whisper another way, set `WHISPER_PYTHON` to the path of a Python that has numpy, Pillow and whisper.
-- The tools read clips from `by_date` and write to `edited`. These folders are next to the repo folder. Each folder in `by_date` is named `<date> - <label>`. The ingest app makes them.
-- Copy `config.example.json` to `config.json` and set your member number and name (see Settings below).
+- Edit `config.json`: set your member number and name (see Settings below). Git ignores this file.
+- Each folder in `by_date` is named `<date> - <label>`. The ingest app makes them. You can also make them by hand.
+- Optional: install Claude Code for the **Suggest** box in the review screen. It turns a request in words ("end 3 seconds later") into clip settings. It runs the `claude` command (model `claude-haiku-5-5`). Without Claude Code, the box shows an error. Everything else works without it. You can set the same values with the steppers or in `overrides.json`.
 
-Then do "Set up once" below.
+### 3. Chrome setup
 
-### Optional: Claude Code for the Suggest box
+1. In Chrome, open `chrome://extensions`.
+2. Turn on **Developer mode**.
+3. Press **Load unpacked** and pick `match-videos/matchapp/extension`.
 
-The **Suggest** box in the review screen turns a request in words ("end 3 seconds later") into clip settings. It runs the `claude` command (Claude Code, model `claude-haiku-5-5`). Without Claude Code installed, the box shows an error. Everything else works without it. You can set the same values with the steppers or in `overrides.json`.
+The extension has a fixed ID (`onnpfckngiabdiaekhfeebakkllmkdgb`). Reload it at `chrome://extensions` after a change of its files.
 
-The tools read clips from `by_date` and write to `edited`. These folders are next to the repo folder. See the root [README](../README.md).
+## Run
 
-### Set up once
+1. Start the app: `match-videos/launch.sh`. It starts the app on `http://127.0.0.1:8765` and opens PractiScore in Chrome. The ingest app (`ingest/ingest.sh`) can start it for you. To stop the app, run `launch.sh --stop`.
+2. In Chrome, sign in to PractiScore.
+3. Click the **M** icon in Chrome to open the app in the side panel. Chrome does not let a script open the panel.
+4. **Scan my profile** reads your match list from PractiScore. The app matches each folder to a match from the clip dates and the title. It runs by itself when the panel opens.
+5. **Capture** (or **Capture all**) reads the match data and your results from PractiScore. The app checks the dates of your own scores against the clip dates. A mismatch holds the capture until you press **Save anyway** or **Cancel**.
+6. **Process** is the first pass. It makes the horizontal stage videos only. Each match then shows **Ready to review**.
+7. **Review clips** shows every clip with a preview. Change the start or the end with the `− value +` steppers (0.25 s steps), type a fix in words and press **Suggest** (optional, needs Claude Code), or remove a clip. Press **Apply** to render only the clips that changed. The card of a match shows "Stage videos: N of M stages" and how many unused clips you have reviewed.
+8. **Finalize** makes the vertical stage videos and the match videos (horizontal and vertical). A multi-day match also gets one combined video. Output: `edited/<folder>/Match - horizontal.mp4` and `Match - vertical.mp4`.
 
-1. In Chrome, open `chrome://extensions`, turn on **Developer mode**, press **Load unpacked**, and pick `match-videos/matchapp/extension`. The extension has a fixed ID (`onnpfckngiabdiaekhfeebakkllmkdgb`). Reload it after a change of its files.
-2. Sign in to PractiScore in Chrome.
+**Skip** removes a folder from the run. **Start over** removes the captured data of a match. **Process again** runs a finished match again.
 
 ### Stabilization and framing: Gyroflow
 
@@ -38,17 +60,6 @@ The tools read clips from `by_date` and write to `edited`. These folders are nex
 For each clip, Gyroflow reads the gyro data that the camera records in the video file. It writes a project file, and the tools change these settings in it: the smoothing, the horizon lock, the field of view, and the look-down tilt. Gyroflow then renders the stabilized video for the horizontal or the vertical picture. The tools draw the timer overlay and the cards after that, with ffmpeg.
 
 The `framing` and `video` sections of `config.json` set the result (see Settings below). Use `look_down` in `overrides.json` to change the tilt of one clip.
-
-### The steps
-
-1. `launch.sh` starts the app on `http://127.0.0.1:8765` and opens PractiScore in Chrome. The ingest app (`ingest/ingest.sh`) runs it for you. Click the **M** icon in Chrome to open the app in the side panel. Chrome does not let a script open the panel. To stop the app, run `launch.sh --stop`.
-2. **Scan my profile** reads your match list from PractiScore. The app matches each folder to a match from the clip dates and the title. It runs by itself when the panel opens.
-3. **Capture** (or **Capture all**) reads the match data and your places from PractiScore. The app checks the dates of your own scores against the clip dates. A mismatch holds the capture until you press **Save anyway** or **Cancel**.
-4. **Process** is the first pass. It makes the horizontal stage videos only. Each match then shows **Ready to review**.
-5. **Review clips** shows every clip with a preview. Change the start or the end with the `− value +` steppers (0.25 s steps), type a fix in words and press **Suggest** (optional, needs Claude Code), or remove a clip. Press **Apply** to render only the clips that changed. The card of a match shows "Stage videos: N of M stages" and how many unused clips you have reviewed.
-6. **Finalize** makes the vertical stage videos and the match videos (horizontal and vertical). A multi-day match also gets one combined video. Output: `edited/<folder>/Match - horizontal.mp4` and `Match - vertical.mp4`.
-
-**Skip** removes a folder from the run. **Start over** removes the captured data of a match. **Process again** runs a finished match again.
 
 ### Clips that are not used
 

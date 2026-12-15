@@ -11,16 +11,27 @@ The two apps share no code. The ingest app can start the Match videos app when i
 
 Only this repo folder is in git. Log files and your local settings (`match-videos/config.json`, `ingest/ingest.local.sh`) are not.
 
-## Quick start
+## Install and run
 
-```sh
-brew install rsync ffmpeg openai-whisper
-brew install --cask gyroflow
-```
+1. **Clone the repo** into your Insta360 folder. Both apps find `by_date` and `edited` next to the repo folder.
 
-1. Put this repo folder inside your Insta360 folder, for example `~/Movies/Insta360/scripts`.
-2. **Ingest app:** copy `ingest/ingest.local.example.sh` to `ingest/ingest.local.sh` and set your drives. Then install the LaunchAgent. See [ingest/README.md](ingest/README.md).
-3. **Match videos app:** copy `match-videos/config.example.json` to `match-videos/config.json`. Then install the Chrome extension and run `match-videos/launch.sh`. See [match-videos/README.md](match-videos/README.md).
+   ```sh
+   cd ~/Movies/Insta360
+   git clone https://github.com/unibrain1/Insta360-scripts.git scripts
+   ```
+
+2. **Install the tools.**
+
+   ```sh
+   brew install rsync ffmpeg openai-whisper
+   brew install --cask gyroflow
+   cp scripts/match-videos/config.example.json scripts/match-videos/config.json
+   cp scripts/ingest/ingest.local.example.sh scripts/ingest/ingest.local.sh
+   ```
+
+   Edit both copies. They are not in git.
+3. **Set up Chrome and the LaunchAgent.** The Chrome extension is for the Match videos app. The LaunchAgent is for the ingest app, and it is optional. See the README of each app.
+4. **Run.** Plug in a camera to ingest the clips. Then start the Match videos app with `match-videos/launch.sh`. Open Chrome, sign in to PractiScore, and open the side panel.
 
 The ingest app is optional. You can put clips in `by_date/<date> - <label>` by hand.
 
