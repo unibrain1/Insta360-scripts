@@ -45,6 +45,13 @@ The extension has a fixed ID (`onnpfckngiabdiaekhfeebakkllmkdgb`). Reload it at 
 1. Start the app: `match-videos/launch.sh`. It starts the app on `http://127.0.0.1:8765` and opens PractiScore in Chrome. The ingest app (`ingest/ingest.sh`) can start it for you. To stop the app, run `launch.sh --stop`.
 2. In Chrome, sign in to PractiScore.
 3. Click the **M** icon in Chrome to open the app in the side panel. Chrome does not let a script open the panel.
+
+![The Match videos side panel, with example data](docs/side-panel.png)
+
+The picture uses made-up data. It shows a match that is ready to review, a match that needs data, and a finished match that is on YouTube.
+
+Then, for each match:
+
 4. **Scan my profile** reads your match list from PractiScore. The app matches each folder to a match from the clip dates and the title. It runs by itself when the panel opens.
 5. **Capture** (or **Capture all**) reads the match data and your results from PractiScore. The app checks the dates of your own scores against the clip dates. A mismatch holds the capture until you press **Save anyway** or **Cancel**.
 6. **Process** is the first pass. It makes the horizontal stage videos only. Each match then shows **Ready to review**.
