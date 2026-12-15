@@ -6,7 +6,7 @@
     <key>StartOnMount</key>      <true/>
     <key>ProgramArguments</key>
     <array>
-        <string>/PATH/TO/scripts/on-mount.sh</string>
+        <string>/PATH/TO/Insta360-scripts/ingest/on-mount.sh</string>
     </array>
 </dict>
 </plist>

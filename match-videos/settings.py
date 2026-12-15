@@ -10,8 +10,8 @@ CONFIG_FILE = HERE / "config.json"
 DEFAULTS = {
     "shooter": {"member_number": "", "name": ""},
     "paths": {
-        "by_date": str(HERE.parent / "by_date"),
-        "edited": str(HERE.parent / "edited"),
+        "by_date": str(HERE.parent.parent / "by_date"),
+        "edited": str(HERE.parent.parent / "edited"),
         "gyroflow": "/Applications/Gyroflow.app/Contents/MacOS/gyroflow",
         "font": "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
     },

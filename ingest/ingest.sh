@@ -1,8 +1,9 @@
 #!/bin/bash
 # Insta360 Ingest — copies directly from mounted cameras to by_date, then syncs to Media and NAS.
 
-# BASE_DIR is the folder that holds this scripts folder, by_date and edited.
-BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# BASE_DIR is the folder that holds this repo folder, by_date and edited.
+INGEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BASE_DIR="$(cd "$INGEST_DIR/../.." && pwd)"
 BY_DATE_DIR="$BASE_DIR/by_date"
 MEDIA_DEST="/Volumes/Media/Insta360/by_date"
 # Your NAS name and share go in ingest.local.sh (next to this file, not in git).
@@ -11,12 +12,12 @@ MEDIA_DEST="/Volumes/Media/Insta360/by_date"
 #   NAS_SHARE="MediaArchive"
 NAS_HOST=""
 NAS_SHARE=""
-[[ -f "$BASE_DIR/scripts/ingest.local.sh" ]] && source "$BASE_DIR/scripts/ingest.local.sh"
+[[ -f "$INGEST_DIR/ingest.local.sh" ]] && source "$INGEST_DIR/ingest.local.sh"
 # macOS can add a suffix to the mount point (for example /Volumes/MediaArchive-1),
 # so find_nas_mount looks up the real mount point. NAS_MOUNT and NAS_DEST are
 # set after that lookup, in the sync section.
 NAS_SUBDIR="Insta360/by_date"
-LOG="$BASE_DIR/scripts/ingest.log"
+LOG="$INGEST_DIR/ingest.log"
 
 # Homebrew rsync 3.x — Apple's bundled 2.6.9 lacks --out-format
 RSYNC_BIN="/opt/homebrew/bin/rsync"
@@ -507,7 +508,7 @@ cleanup_old_folders
 
 read -rp "Open the match video app to process these folders? [Y/n] " ans
 if [[ ! "$ans" =~ ^[Nn] ]]; then
-    "$(dirname "$0")/launch.sh"
+    "$INGEST_DIR/../match-videos/launch.sh"
 fi
 
 say "${BLUE}========================================${NC}"
