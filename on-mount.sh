@@ -3,7 +3,7 @@
 # Opens ingest.sh in a Terminal window when a camera is mounted.
 # Installed via ~/Library/LaunchAgents/com.local.insta360-ingest.plist
 
-SCRIPT_DIR="/Users/USER/Movies/Insta360/scripts"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INGEST="$SCRIPT_DIR/ingest.sh"
 LOG="$SCRIPT_DIR/ingest.log"
 # Mounts already handled, one "camera:/dev/node:ctime" per line. The device

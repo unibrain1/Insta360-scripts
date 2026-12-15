@@ -7,8 +7,8 @@
   },
 
   "paths": {
-    "by_date": "/Users/USER/Movies/Insta360/by_date",
-    "edited": "/Users/USER/Movies/Insta360/edited",
+    "by_date": "/path/to/Insta360/by_date",
+    "edited": "/path/to/Insta360/edited",
     "gyroflow": "/Applications/Gyroflow.app/Contents/MacOS/gyroflow",
     "font": "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
   },

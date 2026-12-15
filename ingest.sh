@@ -1,11 +1,17 @@
 #!/bin/bash
 # Insta360 Ingest — copies directly from mounted cameras to by_date, then syncs to Media and NAS.
 
-BASE_DIR="/Users/USER/Movies/Insta360"
+# BASE_DIR is the folder that holds this scripts folder, by_date and edited.
+BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BY_DATE_DIR="$BASE_DIR/by_date"
 MEDIA_DEST="/Volumes/Media/Insta360/by_date"
-NAS_HOST="nas.example.com"
-NAS_SHARE="MediaArchive"
+# Your NAS name and share go in ingest.local.sh (next to this file, not in git).
+# Without them the NAS sync is skipped. Example ingest.local.sh:
+#   NAS_HOST="nas.example.com"
+#   NAS_SHARE="MediaArchive"
+NAS_HOST=""
+NAS_SHARE=""
+[[ -f "$BASE_DIR/scripts/ingest.local.sh" ]] && source "$BASE_DIR/scripts/ingest.local.sh"
 # macOS can add a suffix to the mount point (for example /Volumes/MediaArchive-1),
 # so find_nas_mount looks up the real mount point. NAS_MOUNT and NAS_DEST are
 # set after that lookup, in the sync section.
@@ -73,11 +79,12 @@ say() {
 # NAS is only reachable on the home network. Away from home the name resolves
 # to a public address where SMB never answers, so probe port 445 with a short
 # timeout instead of letting the mount attempt hang.
-nas_reachable() { nc -z -G 2 "$NAS_HOST" 445 >/dev/null 2>&1; }
+nas_reachable() { [[ -n "$NAS_HOST" ]] && nc -z -G 2 "$NAS_HOST" 445 >/dev/null 2>&1; }
 
 # Prints the mount point of the NAS share (any SMB mount whose share name is
 # $NAS_SHARE), or nothing when it is not mounted.
 find_nas_mount() {
+    [[ -n "$NAS_SHARE" ]] || return 0
     mount | awk -v share="/$NAS_SHARE" '
         / \(smbfs/ && substr($1, length($1) - length(share) + 1) == share {
             sub(/^[^ ]* on /, ""); sub(/ \(smbfs.*$/, ""); print; exit
@@ -336,8 +343,13 @@ fi
 nas_skipped=""
 if [[ -z "$NAS_MOUNT" ]] && ! nas_reachable; then
     nas_skipped=1
-    say "${YELLOW}NAS unreachable ($NAS_HOST) — not at home? Skipping NAS sync.${NC}"
-    log "NAS unreachable, skipped"
+    if [[ -z "$NAS_HOST" ]]; then
+        say "${YELLOW}No NAS set in ingest.local.sh — skipping NAS sync.${NC}"
+        log "No NAS set, skipped"
+    else
+        say "${YELLOW}NAS unreachable ($NAS_HOST) — not at home? Skipping NAS sync.${NC}"
+        log "NAS unreachable, skipped"
+    fi
 elif [[ -z "$NAS_MOUNT" ]]; then
     say "${BLUE}NAS not mounted — attempting to mount smb://$NAS_HOST/$NAS_SHARE...${NC}"
     log "NAS not mounted, attempting mount"

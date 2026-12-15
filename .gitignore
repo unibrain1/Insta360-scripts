@@ -3,3 +3,5 @@
 Insta360.code-workspace
 venv/
 __pycache__/
+config.json
+ingest.local.sh

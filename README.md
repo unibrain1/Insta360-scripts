@@ -29,14 +29,22 @@ Only this `scripts` folder is in git. Log files are not.
 `ingest.sh` does these steps:
 
 1. Copies new files to `by_date/<date> - <label>`. It asks for a label for each new date.
-2. Syncs `by_date` to the Media drive and to the NAS.
+2. Syncs `by_date` to the Media drive and to the NAS. Put your NAS name in `ingest.local.sh` (see below). Without it the NAS sync is skipped.
 3. Offers to remove old folders from the Mac. Answer **N** unless you want that.
 4. Asks "Open the match video app?". Answer **Y** to start step 2 of this document.
 
-Install the LaunchAgent:
+Set the NAS in `ingest.local.sh`, next to `ingest.sh`. Git ignores this file:
+
+```sh
+NAS_HOST="nas.example.com"
+NAS_SHARE="MediaArchive"
+```
+
+Install the LaunchAgent. First replace `/PATH/TO/scripts` in the copy with the real path of this folder:
 
 ```sh
 cp com.local.insta360-ingest.plist ~/Library/LaunchAgents/
+open -e ~/Library/LaunchAgents/com.local.insta360-ingest.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.insta360-ingest.plist
 ```
 
@@ -84,6 +92,8 @@ A **chrono** stage has no shots and no video. It is not counted as missing.
 `run_match.sh "/path/to/folder"` adds a folder that is not in `by_date`. You can also use **Add folder…** in the app.
 
 ### Settings: `config.json`
+
+Copy `config.example.json` to `config.json` and change the values. Git ignores `config.json`. A key that you remove uses its default from `settings.py`.
 
 | Section | What it controls |
 |---|---|
