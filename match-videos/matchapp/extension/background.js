@@ -9,7 +9,7 @@ async function pair() {
   const { app } = await chrome.storage.local.get("app");
   const origin = (app && app.origin) || DEFAULT_ORIGIN;
   let html;
-  try { html = await (await fetch(origin + "/")).text(); } catch (e) { throw new Error("The app is not running. Run scripts/launch.sh."); }
+  try { html = await (await fetch(origin + "/")).text(); } catch (e) { throw new Error("The app is not running. Run match-videos/launch.sh."); }
   const m = html.match(/name="matchapp-token" content="([^"]+)"/);
   if (!m) throw new Error("The app page has no token.");
   const fresh = { origin, token: m[1] };
@@ -22,7 +22,7 @@ async function appApi(path, body, retry = true) {
   const opt = { headers: { "X-Token": a.token } };
   if (body !== undefined) { opt.method = "POST"; opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   let r;
-  try { r = await fetch(a.origin + path, opt); } catch (e) { throw new Error("The app is not running. Run scripts/launch.sh."); }
+  try { r = await fetch(a.origin + path, opt); } catch (e) { throw new Error("The app is not running. Run match-videos/launch.sh."); }
   if (r.status === 403 && retry) { await pair(); return appApi(path, body, false); }   // the app restarted: new token
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.statusText);
