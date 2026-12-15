@@ -11,6 +11,12 @@ The two apps share no code. The ingest app can start the Match videos app when i
 
 Only this repo folder is in git. Log files and your local settings (`match-videos/config.json`, `ingest/ingest.local.sh`) are not.
 
+## Requirements
+
+- macOS and Google Chrome.
+- Ingest app: Homebrew rsync 3.x.
+- Match videos app: [Gyroflow](https://gyroflow.xyz) (stabilization and framing), ffmpeg, the Python of the `openai-whisper` install, and a PractiScore account. See [match-videos/README.md](match-videos/README.md).
+
 ## Where the repo goes
 
 Put the repo folder inside your Insta360 folder, for example `~/Movies/Insta360/scripts`. Both apps find `by_date` and `edited` in the folder above the repo.
