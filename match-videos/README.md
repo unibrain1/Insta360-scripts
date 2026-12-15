@@ -15,7 +15,7 @@ The tools read clips from `by_date` and write to `edited`. These folders are nex
 
 [Gyroflow](https://gyroflow.xyz) is a free app. It stabilizes the video and sets the framing. The Match videos app needs it. The app was tested with Gyroflow 1.7.1.
 
-1. Download Gyroflow from gyroflow.xyz and put it in `/Applications`. If it is somewhere else, set `paths.gyroflow` in `config.json` to the `gyroflow` file inside the app (`Contents/MacOS/gyroflow`).
+1. Install it with Homebrew: `brew install --cask gyroflow`. The app goes to `/Applications`. If it is somewhere else, set `paths.gyroflow` in `config.json` to the `gyroflow` file inside the app (`Contents/MacOS/gyroflow`).
 2. You do not need to open Gyroflow. The tools run it from the command line.
 
 For each clip, Gyroflow reads the gyro data that the camera records in the video file. It writes a project file, and the tools change these settings in it: the smoothing, the horizon lock, the field of view, and the look-down tilt. Gyroflow then renders the stabilized video for the horizontal or the vertical picture. The tools draw the timer overlay and the cards after that, with ffmpeg.
