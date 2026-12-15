@@ -46,7 +46,7 @@ DEFAULTS = {
         "privacy": "private", "playlist": "Shooting", "category_id": 17, "language": "en", "audio_language": "en-US",
         "hashtags": ["#uspsa"], "ipsc_hashtags": ["#ipsc"],
         "division_hashtags": {"Open": ["#onlyshootopen", "#uspsaopen"]},
-        "ai_content": False, "paid_promotion": False, "locations": [],
+        "ai_content": False, "paid_promotion": False,
     },
     "cards": {
         "dim_alpha": 150, "panel_color": [10, 10, 10, 235], "background_color": [8, 8, 8, 255],

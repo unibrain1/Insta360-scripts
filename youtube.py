@@ -314,25 +314,12 @@ def recording_date(match_title, folders=None):
     return f"{dates[-1]}T12:00:00Z" if dates else None
 
 
-def location_for(match_title):
-    """The first entry of the locations table that fits the match title. None when there is none."""
-    low = match_title.lower()
-    for e in Y["locations"]:
-        if e["match"].lower() in low:
-            return e
-    return None
-
-
 def recording_details(match_title, folders=None):
-    """The recordingDetails of a video: the date and, when the table has one, the place."""
+    """The recordingDetails of a video: the recording date."""
     rd = {}
     date = recording_date(match_title, folders)
     if date:
         rd["recordingDate"] = date
-    loc = location_for(match_title)
-    if loc:
-        rd["locationDescription"] = loc["name"]
-        rd["location"] = {"latitude": loc["lat"], "longitude": loc["lon"]}
     return rd
 
 
@@ -418,9 +405,6 @@ def post_match(match_title, folders, url, safe_name, progress=None, stop=None, l
                 rec["warning"] = f"Playlist \"{Y['playlist']}\" was not found. Add the video by hand."
         except YouTubeError as e:
             rec["warning"] = f"Playlist not set: {e}"
-    if not location_for(match_title):
-        note = "No place in the locations table for this match. Add it to config.json (youtube, locations)."
-        rec["warning"] = (rec.get("warning", "") + " " + note).strip()
     log(f"YouTube: done {rec['url']}" + (f" ({rec['warning']})" if rec.get("warning") else ""))
     return rec
 

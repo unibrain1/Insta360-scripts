@@ -190,8 +190,7 @@ def public_state(q):
         if summ:
             for f in folders:
                 f["stage_videos"] = summ["per_folder"].get(f["name"], 0)
-        loc = youtube.location_for(m["title"]) if m.get("youtube") else None
-        out.append({**m, "folders": folders, "combined": len(m["folders"]) > 1, "place": loc["name"] if loc else "",
+        out.append({**m, "folders": folders, "combined": len(m["folders"]) > 1,
                     "suggest": suggest_for(q, m) if m["state"] == "needs_data" else None,
                     "stages": {k: v for k, v in summ.items() if k != "per_folder"} if summ else None})
     return {"matches": out, "progress": PROGRESS, "shooter": CFG["shooter"], "active": q.get("active", ""), "capture": CAPTURE,
@@ -927,11 +926,6 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("This match is already on YouTube")
                 save_queue(q)
                 threading.Thread(target=post_only, args=(m["id"],), daemon=True).start()
-            elif act == "placedone":
-                # You set the place in Studio. The API cannot set it, so the card asked you to do it.
-                if not m.get("youtube"):
-                    raise ValueError("This match is not on YouTube")
-                m["youtube"]["place_done"] = True
             elif act == "split":
                 folder = body["folder"]
                 m["folders"].remove(folder)
