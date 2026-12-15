@@ -1,9 +1,30 @@
 #!/bin/bash
 # Start the match app (if it is not running) and open it in Chrome.
 # Usage: launch.sh [--no-open]
+#        launch.sh --stop      Stop the match app.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PORT=8765
 PY=/opt/homebrew/Cellar/openai-whisper/20250625_8/libexec/bin/python
+if [ "$1" = "--stop" ]; then
+    # Find the server by its port. Stop it only when it is the match app.
+    pids=$(lsof -ti "tcp:$PORT" -sTCP:LISTEN 2>/dev/null)
+    if [ -z "$pids" ]; then
+        echo "The match app is not running."
+        exit 0
+    fi
+    for pid in $pids; do
+        if ps -o command= -p "$pid" | grep -q "matchapp/server.py"; then
+            kill "$pid"
+            for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+            if kill -0 "$pid" 2>/dev/null; then echo "The match app (PID $pid) did not stop."; exit 1; fi
+            echo "The match app stopped."
+        else
+            echo "Port $PORT is in use by another program (PID $pid). Not stopped."
+            exit 1
+        fi
+    done
+    exit 0
+fi
 if ! curl -fs "http://127.0.0.1:$PORT/" >/dev/null 2>&1; then
     mkdir -p "$HERE/../../edited/_app"
     nohup "$PY" "$HERE/matchapp/server.py" --port "$PORT" >>"$HERE/../../edited/_app/server.log" 2>&1 &

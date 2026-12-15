@@ -13,7 +13,7 @@ The tools read clips from `by_date` and write to `edited`. These folders are nex
 
 ### The steps
 
-1. `launch.sh` starts the app on `http://127.0.0.1:8765` and opens PractiScore in Chrome. The ingest app (`ingest/ingest.sh`) runs it for you. Click the **M** icon in Chrome to open the app in the side panel. Chrome does not let a script open the panel.
+1. `launch.sh` starts the app on `http://127.0.0.1:8765` and opens PractiScore in Chrome. The ingest app (`ingest/ingest.sh`) runs it for you. Click the **M** icon in Chrome to open the app in the side panel. Chrome does not let a script open the panel. To stop the app, run `launch.sh --stop`.
 2. **Scan my profile** reads your match list from PractiScore. The app matches each folder to a match from the clip dates and the title. It runs by itself when the panel opens.
 3. **Capture** (or **Capture all**) reads the match data and your places from PractiScore. The app checks the dates of your own scores against the clip dates. A mismatch holds the capture until you press **Save anyway** or **Cancel**.
 4. **Process** is the first pass. It makes the horizontal stage videos only. Each match then shows **Ready to review**.
