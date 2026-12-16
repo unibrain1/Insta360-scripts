@@ -12,7 +12,7 @@ LOG="$SCRIPT_DIR/ingest.log"
 # connection opens one window only — later mounts (Media drive, NAS) do not.
 STATE="${TMPDIR:-/tmp}/insta360-ingest.handled"
 
-CAMERAS=("INSTA360X4" "Insta360GO3")
+CAMERAS=("INSTA360X4" "Insta360GO3" "Insta360GO2")
 # ingest.local.sh can change CAMERAS (see ingest.local.example.sh).
 [[ -f "$SCRIPT_DIR/ingest.local.sh" ]] && source "$SCRIPT_DIR/ingest.local.sh"
 

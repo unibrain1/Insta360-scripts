@@ -21,7 +21,7 @@ The defaults are at the top of `ingest.sh`. To change them, copy `ingest.local.e
 |---|---|---|
 | `MEDIA_VOLUME` | The drive for the second copy, for example `/Volumes/Media`. The copy goes to `<drive>/Insta360/by_date`. | Empty: no Media sync. |
 | `NAS_HOST`, `NAS_SHARE` | The NAS name and share. | Empty: no NAS sync. |
-| `CAMERAS` | The volume names of your cameras when they are connected. | `INSTA360X4`, `Insta360GO3` |
+| `CAMERAS` | The volume names of your cameras when they are connected. | `INSTA360X4`, `Insta360GO3`, `Insta360GO2` |
 | `SUBTITLE_OPTIONS` | The labels that the script offers for a new date. Keep `Other` last. | `Match`, `Practice`, `Other` |
 | `RSYNC_BIN` | The path of rsync 3.x. | Found in Homebrew or in `PATH`. |
 

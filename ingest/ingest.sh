@@ -14,7 +14,7 @@ MEDIA_VOLUME=""
 NAS_HOST=""
 NAS_SHARE=""
 # The volume names of the cameras when they are connected.
-CAMERAS=("INSTA360X4" "Insta360GO3")
+CAMERAS=("INSTA360X4" "Insta360GO3" "Insta360GO2")
 # The labels that the script offers for a new date. Keep "Other" last: it asks for a free label.
 SUBTITLE_OPTIONS=("Match" "Practice" "Other")
 # rsync 3.x is needed. Apple's rsync 2.6.9 is too old. Empty: find it.

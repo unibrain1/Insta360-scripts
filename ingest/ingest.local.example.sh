@@ -10,7 +10,7 @@ NAS_SHARE="MediaArchive"
 MEDIA_VOLUME="/Volumes/Media"
 
 # The volume names of your cameras when they are connected.
-CAMERAS=("INSTA360X4" "Insta360GO3")
+CAMERAS=("INSTA360X4" "Insta360GO3" "Insta360GO2")
 
 # The labels that ingest.sh offers for a new date. Keep "Other" last.
 SUBTITLE_OPTIONS=("Match" "Practice" "Other")
